@@ -5,6 +5,30 @@
 const ALLOWED_ROLES = ['Administrateur','Direction','Secrétariat','Enseignant','Finance / Économat'];
 const LOGIN_DOMAIN = 'avn-systeme-2026-final.vercel.app';
 
+// Les deux tables Supabase utilisent des codes de rôle différents.
+// Les rôles affichés dans l'application restent en français.
+const ROLE_PROFILE = {
+  'Administrateur':'admin',
+  'Direction':'direction',
+  'Enseignant':'teacher',
+  'Finance / Économat':'accounting'
+};
+const ROLE_MEMBER = {
+  'Administrateur':'administrateur',
+  'Direction':'direction',
+  'Secrétariat':'secretariat',
+  'Enseignant':'enseignant',
+  'Finance / Économat':'accounting'
+};
+const ROLE_LABELS = {
+  'administrateur':'Administrateur', 'admin':'Administrateur',
+  'direction':'Direction',
+  'secretariat':'Secrétariat', 'secrétariat':'Secrétariat',
+  'enseignant':'Enseignant', 'teacher':'Enseignant',
+  'accounting':'Finance / Économat', 'finance / économat':'Finance / Économat'
+};
+const roleLabel = value => ROLE_LABELS[String(value||'').trim().toLowerCase()] || String(value||'');
+
 // Petit frein anti-bruteforce en mémoire (complément aux protections Supabase Auth).
 const loginAttempts = new Map();
 
@@ -126,8 +150,8 @@ async function requireAdmin(e,token) {
   );
 
   if (
-    !members?.some(x=>x.role==='Administrateur') ||
-    !profiles?.some(x=>x.role==='Administrateur')
+    !members?.some(x=>roleLabel(x.role)==='Administrateur') ||
+    !profiles?.some(x=>roleLabel(x.role)==='Administrateur')
   ) {
     throw Object.assign(
       new Error('Aksè rezève pou administratè aktif.'),
@@ -268,7 +292,7 @@ module.exports = async function handler(req,res) {
 
       const m = members?.[0], p = profiles?.[0];
 
-      if (!m || !p || m.role !== p.role || !ALLOWED_ROLES.includes(m.role)) {
+      if (!m || !p || roleLabel(m.role) !== roleLabel(p.role) || !ALLOWED_ROLES.includes(roleLabel(m.role))) {
         try {
           await sb(e,'/auth/v1/logout',{
             method:'POST',
@@ -290,7 +314,7 @@ module.exports = async function handler(req,res) {
           id:uid,
           username,
           name:p.full_name||username,
-          role:m.role,
+          role:roleLabel(m.role),
           teacherId:String(meta.avn_teacher_id||''),
           permissions:cleanPerms(meta.avn_permissions)
         }
@@ -329,7 +353,7 @@ module.exports = async function handler(req,res) {
           id:m.user_id,
           username:String(a?.email||'').split('@')[0],
           name:p?.full_name||a?.user_metadata?.full_name||'',
-          role:m.role,
+          role:roleLabel(m.role),
           active:m.active===true && p?.active===true,
           permissions:cleanPerms(meta.avn_permissions),
           teacherId:String(meta.avn_teacher_id||''),
@@ -369,6 +393,10 @@ module.exports = async function handler(req,res) {
         return json(res,400,{
           error:'Vérifiez le nom, l’identifiant, le rôle et le mot de passe (8 caractères minimum).'
         });
+      }
+
+      if (role==='Secrétariat') {
+        return json(res,400,{error:'Le rôle Secrétariat n’est pas encore autorisé par la contrainte Supabase avn_user_profiles.'});
       }
 
       if (role==='Administrateur') {
@@ -430,7 +458,7 @@ module.exports = async function handler(req,res) {
           {
             method:'POST',
             admin:true,
-            body:{id,full_name:name,role,active:true}
+            body:{id,full_name:name,role:ROLE_PROFILE[role],active:true}
           }
         );
 
@@ -443,7 +471,7 @@ module.exports = async function handler(req,res) {
             body:{
               school_id:e.school,
               user_id:id,
-              role,
+              role:ROLE_MEMBER[role],
               active:true
             }
           }
@@ -488,6 +516,10 @@ module.exports = async function handler(req,res) {
         return json(res,400,{error:'Rôle non autorisé.'});
       }
 
+      if (role==='Secrétariat') {
+        return json(res,400,{error:'Le rôle Secrétariat n’est pas encore autorisé par la contrainte Supabase avn_user_profiles.'});
+      }
+
       if (role==='Administrateur') {
         return json(res,403,{
           error:'Chanjman wòl Administrateur pa otorize nan API sa a.'
@@ -528,28 +560,35 @@ module.exports = async function handler(req,res) {
         return json(res,400,{error:'Ou pa ka dezaktive pwòp kont ou.'});
       }
 
-      if (active===false && current[0].role==='Administrateur') {
+      if (active===false && roleLabel(current[0].role)==='Administrateur') {
         return json(res,403,{
           error:'Pa ka dezaktive administratè sa a atravè API an.'
         });
       }
 
-      const patch = {};
+      const memberPatch = {};
+      const profilePatch = {};
 
-      if (role) patch.role = role;
-      if (active!==null) patch.active = active;
+      if (role) {
+        memberPatch.role = ROLE_MEMBER[role];
+        profilePatch.role = ROLE_PROFILE[role];
+      }
+      if (active!==null) {
+        memberPatch.active = active;
+        profilePatch.active = active;
+      }
 
-      if (Object.keys(patch).length) {
+      if (Object.keys(memberPatch).length) {
         await sb(
           e,
           `/rest/v1/school_members?school_id=eq.${encodeURIComponent(e.school)}&user_id=eq.${encodeURIComponent(id)}`,
-          {method:'PATCH',admin:true,body:patch}
+          {method:'PATCH',admin:true,body:memberPatch}
         );
 
         await sb(
           e,
           `/rest/v1/avn_user_profiles?id=eq.${encodeURIComponent(id)}`,
-          {method:'PATCH',admin:true,body:{...patch}}
+          {method:'PATCH',admin:true,body:profilePatch}
         );
       }
 
@@ -577,7 +616,7 @@ module.exports = async function handler(req,res) {
       return json(res,200,{
         ok:true,
         id,
-        role:role||current[0].role,
+        role:role||roleLabel(current[0].role),
         active:active===null?current[0].active:active
       });
     }
