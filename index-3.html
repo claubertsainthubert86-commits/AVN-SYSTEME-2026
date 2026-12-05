@@ -8,7 +8,7 @@ Base: V9. Earlier duplicate function declarations were renamed as legacy copies;
 <html lang="fr">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AVN-SYSTEME-2026 — V122 Correction sauvegarde automatique</title>
+<title>AVN V125 — AVN-SYSTEME-2026 — V122 Correction sauvegarde automatique</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif;background:#f4f6f9;color:#172033}header{background:#173b70;color:#fff;padding:18px 22px}header h1{margin:0;font-size:22px}header p{margin:5px 0 0;opacity:.85}nav{display:flex;gap:8px;overflow:auto;padding:12px;background:#fff;border-bottom:1px solid #ddd}nav button{border:0;background:#eef2f7;padding:10px 14px;border-radius:8px;white-space:nowrap;cursor:pointer}nav button.active{background:#173b70;color:#fff}main{padding:20px;max-width:1300px;margin:auto}.page{display:none}.page.active{display:block}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px}.card{background:#fff;border-radius:12px;padding:18px;box-shadow:0 2px 8px #0000000d}.card b{font-size:27px;display:block;margin-top:7px}.toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:15px 0}.formgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.field label{display:block;font-size:12px;font-weight:bold;margin:0 0 5px}.field input,.field select,.field textarea{width:100%;padding:10px;border:1px solid #ccd3dd;border-radius:8px;background:#fff}.field textarea{min-height:80px}.primary,.danger,.secondary{border:0;padding:10px 14px;border-radius:8px;cursor:pointer}.primary{background:#173b70;color:#fff}.danger{background:#b42318;color:#fff}.secondary{background:#eef2f7;color:#172033}.panel{background:#fff;border-radius:12px;padding:16px;margin:15px 0;box-shadow:0 2px 8px #0000000d}.tablewrap{overflow:auto}table{width:100%;border-collapse:collapse;background:#fff}th,td{padding:10px;text-align:left;border-bottom:1px solid #e8ebef;vertical-align:top}th{background:#eef2f7}.muted{color:#687386}.badge{padding:4px 8px;border-radius:20px;background:#e9f5ed;display:inline-block}.actions{display:flex;gap:5px;flex-wrap:nowrap;white-space:nowrap;overflow-x:auto;max-width:100%}.actions button{flex:0 0 auto;padding:6px 9px;font-size:12px}.small{font-size:12px}.checkgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:7px}.checkgrid label{background:#f4f6f9;padding:8px;border-radius:7px}.notice{padding:10px;border-radius:8px;background:#fff7d6;margin:10px 0}.success{background:#e9f7ef}.error{background:#fdecec}.stars{font-size:20px}.printonly{display:none}@media print{nav,.toolbar,.noprint{display:none!important}header{background:#fff;color:#000;border-bottom:1px solid #000}.page{display:none}.page.active{display:block}.printonly{display:block}}
 
@@ -529,6 +529,13 @@ async function login(){
   // No shared-password recovery path: the administrator must use the credential stored for the account.
 
   if(!u){
+    // Un HTML ouvert directement depuis le téléphone/ordinateur (file://) ne peut pas
+    // appeler de façon fiable l'API Cloud à cause des restrictions du navigateur.
+    // Sur le site Vercel, l'API reste appelée sur la même origine comme prévu.
+    if(location.protocol==='file:'){
+      if(err){err.textContent='Pour connecter un compte du personnel, ouvrez AVN depuis son adresse Vercel. Le fichier HTML ouvert directement ne peut pas joindre l’API Cloud.';err.style.display='block';}
+      return false;
+    }
     // Comptes du personnel hébergés : identifiant + mot de passe, sans email personnel.
     try{
       const remote=await avnUsersApiCall('login',{username:uName,password:pass});
@@ -540,7 +547,14 @@ async function login(){
       return true;
     }catch(apiError){
       console.warn('AVN staff login:',apiError);
-      if(err){err.textContent=apiError.message||'Identifiant ou mot de passe incorrect.';err.style.display='block';}
+      const apiMessage=String(apiError?.message||'');
+      const connectionFailure=/failed to fetch|networkerror|load failed|fetch failed/i.test(apiMessage);
+      if(err){
+        err.textContent=connectionFailure
+          ? 'Connexion au serveur impossible. Vérifiez votre connexion Internet, puis rechargez la page AVN depuis son adresse Vercel. Si le problème persiste, le service de connexion Cloud doit être vérifié. Ce message ne signifie pas forcément que votre identifiant ou mot de passe est incorrect.'
+          : (apiMessage||'Identifiant ou mot de passe incorrect.');
+        err.style.display='block';
+      }
       return false;
     }
   }
@@ -733,7 +747,56 @@ function archivePage(){
  if(focusId==='archiveSearch'){const inp=document.getElementById('archiveSearch');if(inp){inp.focus();try{inp.setSelectionRange(focusStart,focusEnd)}catch(_){}}}
  return true;
 }
-function students(){let q=(document.getElementById('studentSearch')?.value||'').toLowerCase();let arr=db.students.filter(s=>!s.archived).filter(s=>(s.nom+' '+s.prenom+' '+s.nisu+' '+(s.badgeCode||'')).toLowerCase().includes(q));document.getElementById('content-eleves').innerHTML=`<div class="panel"><div class="toolbar"><input id="studentSearch" placeholder="Rechercher nom, prénom, NISU ou badge" value="${esc(q)}" oninput="students()"><button class="primary" onclick="studentForm()">+ Nouvel élève</button><button class="secondary" onclick="selectStudentComplete()">📁 Dosye konplè elèv</button></div><div id="studentFormBox"><div id="completeFileChooser"></div></div><div id="avnStudentCloudStatus" class="muted" style="margin:8px 0"></div><div class="tablewrap"><table><thead><tr><th>Photo</th><th>Nom</th><th>Prénom</th><th>NISU</th><th>Classe</th><th>Badge</th><th>Actions</th></tr></thead><tbody>${arr.length?arr.map(s=>`<tr><td>${s.photo?`<img src="${s.photo}" style="width:45px;height:45px;object-fit:cover;border-radius:50%">`:'—'}</td><td>${esc(s.nom)}</td><td>${esc(s.prenom)}</td><td>${esc(s.nisu)}</td><td>${esc(db.classes.find(c=>c.id===s.classe)?.name||'')}</td><td>${esc(s.badgeCode||'')}</td><td class="actions"><button class="secondary" onclick="studentForm('${s.id}')">Modifier</button><button class="secondary" onclick="studentCompleteFile('${s.id}')">📁 Dosye konplè</button><button class="secondary" onclick="printBadge('${s.id}')">Badj</button><button class="secondary" onclick="archiveStudent('${s.id}')">🗄️ Achiv</button><button class="danger" onclick="delStudent('${s.id}')">Supprimer</button></td></tr>`).join(''):`<tr><td colspan="7" class="muted">Aucun élève enregistré.</td></tr>`}</tbody></table></div></div>`}
+/* AVN V125 — récupération ciblée et non destructive des élèves/professeurs.
+   Lecture Cloud uniquement; ajoute les fiches absentes sans remplacer les fiches locales. */
+async function avnRecoverMissingPeopleFromCloud(){
+  if(!sessionUser)return alert('Session AVN expirée. Reconnectez-vous.');
+  if(!(await avnEnsureSupabaseSession()))return alert('Konekte ak kont Supabase AVN lan anvan rekiperasyon an.');
+  if(!confirm('Rekipere fich elèv ak pwofesè ki deja nan Cloud la. Aksyon sa a ajoute sèlman fich ki manke; li pa efase ni ranplase fich ki deja sou aparèy la.'))return;
+  const btns=[...document.querySelectorAll('.avn-recover-people')];btns.forEach(b=>{b.disabled=true;b.textContent='⏳ Rekiperasyon...'});
+  try{
+    const readTable=async(table,filter='')=>{
+      const u=avnSupabaseEndpoint(table)+'?select=*'+filter;
+      const r=await fetch(u,{headers:avnSupabaseHeaders()});
+      if(!r.ok)throw new Error(table+' READ '+r.status+': '+(await r.text()).slice(0,350));
+      const j=await r.json();return Array.isArray(j)?j:[];
+    };
+    // Parse JSON-string payloads and walk every nested Cloud envelope; do not assume row zero or one shape.
+    const parseNode=v=>{if(typeof v==='string'){const z=v.trim();if((z.startsWith('{')&&z.endsWith('}'))||(z.startsWith('[')&&z.endsWith(']'))){try{return JSON.parse(z)}catch(_){}}}return v};
+    const roots=[],seen=new Set(),queue=[];
+    const addRoot=v=>{v=parseNode(v);if(v&&typeof v==='object')queue.push(v)};
+    const globalRows=await readTable(AVN_SUPABASE_TABLE,'&project_id=eq.'+encodeURIComponent(AVN_SUPABASE_PROJECT_ID));
+    globalRows.forEach(row=>{addRoot(row);addRoot(row?.payload);addRoot(row?.data);addRoot(row?.state)});
+    const studentAliases=['students','student','eleves','élèves','elevesList','studentRecords','studentsData','listeEleves'];
+    const teacherAliases=['teachers','teacher','professeurs','enseignants','teacherRecords','teachersData','staff','listeProfesseurs'];
+    const studentSources=[],teacherSources=[];
+    while(queue.length){let x=parseNode(queue.shift());if(!x||typeof x!=='object')continue;if(seen.has(x))continue;seen.add(x);
+      if(Array.isArray(x)){for(const v of x)addRoot(v);continue;}
+      for(const k of studentAliases)if(Array.isArray(x[k]))studentSources.push(...x[k]);
+      for(const k of teacherAliases)if(Array.isArray(x[k]))teacherSources.push(...x[k]);
+      for(const k of ['payload','data','state','db','snapshot','backup','app_state','school','result','value'])if(x[k]!=null)addRoot(x[k]);
+    }
+    const candidate=normalize(JSON.parse(JSON.stringify(db)));
+    const studentKey=x=>{const code=String(x?.nisu||x?.student_code||x?.code||x?.matricule||'').trim().toLowerCase();if(code)return 'code:'+code;const id=String(x?.id||x?.student_id||'').trim();if(id)return 'id:'+id;const n=[x?.prenom||x?.first_name||'',x?.nom||x?.last_name||'',x?.dob||x?.date_of_birth||''].join('|').trim().toLowerCase();return n.replace(/\|/g,'')?'name:'+n:''};
+    const sMap=new Set((candidate.students||[]).map(studentKey).filter(Boolean));let studentAdded=0,teacherAdded=0,studentReadError='',teacherReadError='';
+    const addStudent=src=>{if(!src||typeof src!=='object')return;let x=JSON.parse(JSON.stringify(src));if(!x.nom)x.nom=x.last_name||x.family_name||'';if(!x.prenom)x.prenom=x.first_name||x.given_name||'';if(!x.nisu)x.nisu=x.student_code||x.code||x.matricule||'';const k=studentKey(x);if(!k||sMap.has(k))return;if(x.archived==null)x.archived=false;candidate.students.push(x);sMap.add(k);studentAdded++;};
+    studentSources.forEach(addStudent);
+    try{const cloudRows=await avnStudentsCloudList();for(const row of cloudRows||[])addStudent(avnCloudToLocalStudent(row));}catch(e){studentReadError=e.message;console.warn('AVN recovery public.students read:',e);}
+    const teacherKey=x=>{const id=String(x?.id||x?.teacher_id||x?.user_id||'').trim();if(id)return 'id:'+id;const first=x?.prenom||x?.first_name||x?.given_name||'',last=x?.nom||x?.last_name||x?.family_name||x?.name||'';const name=String((first+' '+last).replace(/\s+/g,' ').trim()).toLowerCase();const phone=String(x?.telephone||x?.phone||x?.whatsapp||'').replace(/\D/g,'');return name?'person:'+name+'|'+phone:'';};
+    const tMap=new Set((candidate.teachers||[]).map(teacherKey).filter(Boolean));
+    const addTeacher=src=>{if(!src||typeof src!=='object')return;const t=JSON.parse(JSON.stringify(src));if(!t.nom)t.nom=t.last_name||t.family_name||t.name||'';if(!t.prenom)t.prenom=t.first_name||t.given_name||'';if(!t.telephone)t.telephone=t.phone||t.whatsapp||'';const k=teacherKey(t);if(!k||tMap.has(k))return;if(!t.id)t.id=t.teacher_id||t.user_id||uid('t');candidate.teachers.push(t);tMap.add(k);teacherAdded++;};
+    teacherSources.forEach(addTeacher);
+    // Only try dedicated tables if the global Cloud snapshot yielded no teacher records.
+    if(!teacherSources.length){for(const table of ['teachers','school_teachers']){try{const trs=await readTable(table,'&school_id=eq.'+encodeURIComponent(typeof AVN_SCHOOL_ID!=='undefined'?AVN_SCHOOL_ID:''));if(trs.length){trs.forEach(addTeacher);break;}}catch(e){teacherReadError+=(teacherReadError?' | ':'')+e.message;}}}
+    if(!studentAdded&&!teacherAdded){const details=['Pa gen nouvo fich ki ajoute.'];if(studentReadError)details.push('Lekti tab elèv: '+studentReadError);if(teacherReadError)details.push('Lekti tab pwofesè: '+teacherReadError);details.push('Cloud snapshot analize: '+studentSources.length+' elèv, '+teacherSources.length+' pwofesè.');alert(details.join('\n')+'\nPa gen done lokal ki chanje.');return {studentAdded,teacherAdded};}
+    // Additive local-only merge. No Cloud write, no deletion, no replacement.
+    localStorage.setItem(KEY,JSON.stringify(candidate));db=candidate;renderAll();updateSession();
+    alert('Rekiperasyon lokal fèt.\nElèv ajoute: '+studentAdded+'\nPwofesè ajoute: '+teacherAdded+'\nFich ki te deja la yo rete san chanjman.');
+    return {studentAdded,teacherAdded};
+  }catch(e){console.error('AVN safe people recovery:',e);alert('Rekiperasyon pa fèt: '+e.message+'\nPa gen done ki modifye.');return false;}
+  finally{btns.forEach(b=>{b.disabled=false;b.textContent='🛟 Rekipere elèv/pwofesè Cloud'});}
+}
+function students(){let q=(document.getElementById('studentSearch')?.value||'').toLowerCase();let arr=db.students.filter(s=>!s.archived).filter(s=>(s.nom+' '+s.prenom+' '+s.nisu+' '+(s.badgeCode||'')).toLowerCase().includes(q));document.getElementById('content-eleves').innerHTML=`<div class="panel"><div class="toolbar"><input id="studentSearch" placeholder="Rechercher nom, prénom, NISU ou badge" value="${esc(q)}" oninput="students()"><button class="primary" onclick="studentForm()">+ Nouvel élève</button><button class="secondary" onclick="selectStudentComplete()">📁 Dosye konplè elèv</button><button class="secondary avn-recover-people" onclick="avnRecoverMissingPeopleFromCloud()">🛟 Rekipere elèv/pwofesè Cloud</button></div><div id="studentFormBox"><div id="completeFileChooser"></div></div><div id="avnStudentCloudStatus" class="muted" style="margin:8px 0"></div><div class="tablewrap"><table><thead><tr><th>Photo</th><th>Nom</th><th>Prénom</th><th>NISU</th><th>Classe</th><th>Badge</th><th>Actions</th></tr></thead><tbody>${arr.length?arr.map(s=>`<tr><td>${s.photo?`<img src="${s.photo}" style="width:45px;height:45px;object-fit:cover;border-radius:50%">`:'—'}</td><td>${esc(s.nom)}</td><td>${esc(s.prenom)}</td><td>${esc(s.nisu)}</td><td>${esc(db.classes.find(c=>c.id===s.classe)?.name||'')}</td><td>${esc(s.badgeCode||'')}</td><td class="actions"><button class="secondary" onclick="studentForm('${s.id}')">Modifier</button><button class="secondary" onclick="studentCompleteFile('${s.id}')">📁 Dosye konplè</button><button class="secondary" onclick="printBadge('${s.id}')">Badj</button><button class="secondary" onclick="archiveStudent('${s.id}')">🗄️ Achiv</button><button class="danger" onclick="delStudent('${s.id}')">Supprimer</button></td></tr>`).join(''):`<tr><td colspan="7" class="muted">Aucun élève enregistré.</td></tr>`}</tbody></table></div></div>`}
 function selectStudentComplete(){
  const box=document.getElementById('completeFileChooser'); if(!box)return;
  if(!db.students.length){box.innerHTML='<div class="notice">Pa gen elèv pou chwazi.</div>';return}
@@ -1044,7 +1107,7 @@ async function saveStudent(id){if(!avnRequireStudentManagement())return false;le
 function delStudent(id){if(!avnRequireStudentManagement())return false;return archiveStudent(id)}
 function teacherAssignmentRow(a={},i=0){const days=[['mon','Lundi'],['tue','Mardi'],['wed','Mercredi'],['thu','Jeudi'],['fri','Vendredi'],['sat','Samedi'],['sun','Dimanche']];return `<div class="tAssignRow formgrid" style="border:1px solid var(--line,#ddd);padding:10px;margin:8px 0;border-radius:8px"><label>Klas<select class="tAssignClass"><option value="">— Klas —</option>${(db.classes||[]).map(c=>`<option value="${esc(c.id)}" ${String(a.classId)===String(c.id)?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label><label>Matyè<select class="tAssignSubject"><option value="">— Matyè —</option>${(db.subjects||[]).slice().sort(avnSubjectNameCompare).map(x=>`<option value="${esc(x.id)}" ${String(a.subjectId)===String(x.id)?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label><label>Jou<select class="tAssignDay"><option value="">— Jou —</option>${days.map(([k,l])=>`<option value="${k}" ${a.day===k?'selected':''}>${l}</option>`).join('')}</select></label><label>Kòmanse<input class="tAssignStart" type="time" value="${esc(a.start||'08:00')}"></label><label>Fini<input class="tAssignEnd" type="time" value="${esc(a.end||'09:00')}"></label><button type="button" class="danger" onclick="this.closest('.tAssignRow').remove()">Retire kou</button></div>`;}
 function addTeacherAssignmentRow(){if(!avnRequireTeacherManagement())return;const box=document.getElementById('tAssignmentsRows');if(box)box.insertAdjacentHTML('beforeend',teacherAssignmentRow({},box.querySelectorAll('.tAssignRow').length));}
-function teachers(){document.getElementById('content-professeurs').innerHTML=`<div class="panel"><div class="toolbar"><button class="primary" onclick="teacherForm()">+ Nouveau professeur</button></div><div id="teacherFormBox"></div><div class="tablewrap"><table><thead><tr><th>Nom</th><th>Prénom</th><th>Téléphone</th><th>Rôle</th><th>Actions</th></tr></thead><tbody>${db.teachers.map(t=>`<tr><td>${esc(t.nom)}</td><td>${esc(t.prenom)}</td><td>${esc(t.telephone)}</td><td>${esc(t.role||'Professeur')}</td><td><button class="secondary" onclick="teacherForm('${t.id}')">Modifier</button><button class="danger" onclick="delTeacher('${t.id}')">Supprimer</button></td></tr>`).join('')||'<tr><td colspan="5" class="muted">Aucun professeur.</td></tr>'}</tbody></table></div></div>`}
+function teachers(){document.getElementById('content-professeurs').innerHTML=`<div class="panel"><div class="toolbar"><button class="primary" onclick="teacherForm()">+ Nouveau professeur</button><button class="secondary avn-recover-people" onclick="avnRecoverMissingPeopleFromCloud()">🛟 Rekipere elèv/pwofesè Cloud</button></div><div id="teacherFormBox"></div><div class="tablewrap"><table><thead><tr><th>Nom</th><th>Prénom</th><th>Téléphone</th><th>Rôle</th><th>Actions</th></tr></thead><tbody>${db.teachers.map(t=>`<tr><td>${esc(t.nom)}</td><td>${esc(t.prenom)}</td><td>${esc(t.telephone)}</td><td>${esc(t.role||'Professeur')}</td><td><button class="secondary" onclick="teacherForm('${t.id}')">Modifier</button><button class="danger" onclick="delTeacher('${t.id}')">Supprimer</button></td></tr>`).join('')||'<tr><td colspan="5" class="muted">Aucun professeur.</td></tr>'}</tbody></table></div></div>`}
 function teacherForm(id=''){if(!avnRequireTeacherManagement())return;let t=db.teachers.find(x=>x.id===id)||{nom:'',prenom:'',telephone:'',role:'Professeur',dob:'',adresse:'',monthlySalary:0,workSchedule:{},payrollCategory:''};const ws=payrollScheduleFor(t);const days=[['mon','Lundi'],['tue','Mardi'],['wed','Mercredi'],['thu','Jeudi'],['fri','Vendredi'],['sat','Samedi'],['sun','Dimanche']];document.getElementById('teacherFormBox').innerHTML=`<div class="panel"><h3>${id?'Modifier':'Ajouter'} un professeur</h3><div class="formgrid">${input('tNom','Nom',t.nom)}${input('tPrenom','Prénom',t.prenom)}${input('tTel','Téléphone',t.telephone)}${input('tWhatsApp','WhatsApp',t.whatsapp||'')}${input('tDob','Date de naissance',t.dob,'date')}${input('tAdr','Adresse',t.adresse)}${input('tRole','Rôle',t.role)}${input('tSalary','Salaire mensuel (HTG)',t.monthlySalary||0,'number')}${input('tHourlyRate','Tarif horaire (HTG) — obligatoire pour 7e à NS4',t.hourlyRate||0,'number')}<div class="field"><label>Catégorie de paie</label><select id="tPayrollCategory"><option value="" ${!t.payrollCategory?'selected':''}>— Choisir —</option><option value="fundamental" ${t.payrollCategory==='fundamental'?'selected':''}>Kinder à 6e fondamentale (titulaire / journée)</option><option value="secondary" ${t.payrollCategory==='secondary'?'selected':''}>7e à NS4 (horaire / cours)</option></select><small>Choisissez la catégorie pour appliquer la bonne règle de retard.</small></div></div><div class="panel"><h4>🕒 Orè pwofesè a (obligatwa pou detekte reta/absans)</h4><p class="muted">Pou chak jou pwofesè a travay, aktive jou a epi mete lè li dwe rive ak lè li fini. Pou 3e cycle fondamental ak secondaire, mete lè ki koresponn ak premye lè travay pwofesè a nan jou sa a. Reta mezire sou lè antre a, ak tolerans 15 minit.</p><div class="tablewrap"><table><thead><tr><th>Jou</th><th>Travay</th><th>Lè antre</th><th>Lè sòti</th></tr></thead><tbody>${days.map(([k,l])=>{const d=ws[k]||{};return `<tr><td>${l}</td><td><input type="checkbox" id="tSch_${k}" ${d.active?'checked':''}></td><td><input id="tSch_${k}_in" type="time" value="${esc(d.start||'08:00')}"></td><td><input id="tSch_${k}_out" type="time" value="${esc(d.end||'16:00')}"></td></tr>`}).join('')}</tbody></table></div></div><div class="panel"><h4>📚 Afektasyon kou (obligatwa pou 7e–NS4)</h4><p class="muted">Pou chak kou, chwazi klas, matyè, jou ak lè kou a kòmanse/fini. Payroll ap konte èdtan kou sa yo, pa tout jounen an.</p><div id="tAssignmentsRows">${(t.teachingAssignments||[]).map((a,i)=>teacherAssignmentRow(a,i)).join('')}</div><button type="button" class="secondary" onclick="addTeacherAssignmentRow()">+ Ajoute yon kou</button></div><div class="toolbar"><button class="primary" onclick="saveTeacher('${id}')">Enregistrer professeur + orè + kou</button></div></div>`}
 function saveTeacher(id){if(!avnRequireTeacherManagement())return false;let old=db.teachers.find(x=>x.id===id)||{};const days=['mon','tue','wed','thu','fri','sat','sun'];let workSchedule=Object.assign({},old.workSchedule||{});if(document.getElementById('tSch_mon')){workSchedule={};days.forEach(k=>{workSchedule[k]={active:!!document.getElementById('tSch_'+k)?.checked,start:val('tSch_'+k+'_in')||'08:00',end:val('tSch_'+k+'_out')||'16:00'}});}const teachingAssignments=[...document.querySelectorAll('#tAssignmentsRows .tAssignRow')].map(r=>({classId:r.querySelector('.tAssignClass')?.value||'',subjectId:r.querySelector('.tAssignSubject')?.value||'',day:r.querySelector('.tAssignDay')?.value||'',start:r.querySelector('.tAssignStart')?.value||'',end:r.querySelector('.tAssignEnd')?.value||''})).filter(a=>a.classId||a.subjectId||a.day||a.start||a.end);for(const a of teachingAssignments){if(!a.classId||!a.subjectId||!a.day||payrollMinutes(a.start)==null||payrollMinutes(a.end)==null||payrollMinutes(a.end)<=payrollMinutes(a.start))return alert('Chak kou dwe gen klas, matyè, jou, lè kòmansman ak lè fen ki valab.');const cls=(db.classes||[]).find(c=>String(c.id)===String(a.classId));const subj=(db.subjects||[]).find(x=>String(x.id)===String(a.subjectId));if(!cls||!subj||!avnSubjectsForClass(cls).some(x=>String(x.id)===String(a.subjectId)))return alert('Matyè chwazi a pa asosye ak klas sa a. Verifye matyè klas la anvan.');}for(let i=0;i<teachingAssignments.length;i++){for(let j=i+1;j<teachingAssignments.length;j++){const a=teachingAssignments[i],b=teachingAssignments[j];if(a.day===b.day&&payrollMinutes(a.start)<payrollMinutes(b.end)&&payrollMinutes(b.start)<payrollMinutes(a.end))return alert('Gen de kou ki sipèpoze nan menm jou a. Korije lè yo anvan ou sove.');}}if(val('tPayrollCategory')==='secondary'){const next={};for(const k of days){const rows=teachingAssignments.filter(a=>a.day===k);if(rows.length){next[k]={active:true,start:rows.map(a=>a.start).sort()[0],end:rows.map(a=>a.end).sort().slice(-1)[0]};}else next[k]={active:false,start:'08:00',end:'16:00'};}workSchedule=next;}let t=Object.assign({},old,{id:id||uid('t'),nom:val('tNom'),prenom:val('tPrenom'),telephone:val('tTel'),whatsapp:normalizeHaitiPhone(val('tWhatsApp'))||'',dob:val('tDob'),adresse:val('tAdr'),role:val('tRole'),monthlySalary:Number(val('tSalary')||0),hourlyRate:Number(val('tHourlyRate')||old.hourlyRate||0),payrollCategory:val('tPayrollCategory')||old.payrollCategory||'',workSchedule,teachingAssignments});if(!t.nom||!t.prenom)return alert('Nom et prénom obligatoires.');if(t.payrollCategory==='secondary'&&!teachingAssignments.length)return alert('Pou pwofesè 7e–NS4, ajoute omwen yon kou ak klas, matyè, jou ak lè.');let i=db.teachers.findIndex(x=>x.id===id);i>=0?db.teachers[i]=t:db.teachers.push(t);save();teachers();}
 
@@ -3475,73 +3538,9 @@ async function avnStudentsCloudAudit(){
 
 function avnStudentsCloudStatusBox(){return document.getElementById('avnStudentCloudStatus');}
 
-/* V125 — RÉCUPÉRATION SÉLECTIVE DES PERSONNES DEPUIS LE PAYLOAD CLOUD.
-   Lecture seule du Cloud; ajoute uniquement les fiches absentes localement.
-   Ne lance ni upload, ni sync, ni remplacement global du contenu local. */
-async function avnRecoverMissingPeopleFromCloud(){
-  if(!sessionUser)return alert('Session AVN expirée. Reconnectez-vous.');
-  if(!confirm('Lire le Cloud AVN et ajouter uniquement les élèves/professeurs absents localement ? Les fiches déjà présentes ne seront ni modifiées ni supprimées. Aucun upload Cloud ne sera effectué.'))return false;
-  const status=document.getElementById('avnStudentCloudStatus');
-  if(status)status.textContent='⏳ Lecture sécurisée du Cloud — aucune modification Cloud...';
-  try{
-    if(!(await avnEnsureSupabaseSession()))throw new Error('Connexion Supabase nécessaire.');
-    const r=await fetch(avnSupabaseEndpoint()+'?select=payload,updated_at&project_id=eq.'+encodeURIComponent(AVN_SUPABASE_PROJECT_ID),{headers:avnSupabaseHeaders()});
-    if(!r.ok)throw new Error('Lecture Cloud '+r.status+': '+await r.text());
-    const rows=await r.json();
-    if(!Array.isArray(rows)||!rows.length)throw new Error('Aucune sauvegarde AVN trouvée dans avn_app_state.');
-    const remote=rows[0].payload;
-    if(!remote||typeof remote!=='object'||Array.isArray(remote))throw new Error('Payload Cloud invalide.');
-    const payloadStudents=Array.isArray(remote.students)?remote.students:[];
-    const remoteTeachers=Array.isArray(remote.teachers)?remote.teachers:[];
-    // Les élèves AVN disposent aussi d'une table Cloud dédiée public.students.
-    // Lire les deux sources, puis fusionner par identifiant/NISU sans écraser le local.
-    const cloudStudentRows=await avnStudentsCloudList();
-    const dedicatedStudents=cloudStudentRows.map(avnCloudToLocalStudent);
-    const remoteStudents=[...payloadStudents,...dedicatedStudents];
-    if(!remoteStudents.length&&!remoteTeachers.length)throw new Error('Le Cloud ne contient aucune fiche élève ou professeur dans le payload ni dans la table students. Aucun changement effectué.');
-    const candidate=normalize(JSON.parse(JSON.stringify(db)));
-    const localStudents=Array.isArray(candidate.students)?candidate.students:[];
-    const localTeachers=Array.isArray(candidate.teachers)?candidate.teachers:[];
-    const studentKeys=x=>[x?.id,x?.student_code,x?.studentCode,x?.nisu,x?.ninu,x?.badgeCode].filter(v=>v!==undefined&&v!==null&&String(v).trim()!=='').map(v=>String(v).trim().toLowerCase());
-    const teacherKeys=x=>[x?.id,x?.teacher_code,x?.teacherCode,x?.cin,x?.ninu,x?.email].filter(v=>v!==undefined&&v!==null&&String(v).trim()!=='').map(v=>String(v).trim().toLowerCase());
-    const addMissing=(source,target,keyFn)=>{
-      let added=0,skipped=0;
-      const known=new Set(target.flatMap(keyFn));
-      for(const item of source){
-        if(!item||typeof item!=='object'||Array.isArray(item)){skipped++;continue;}
-        const keys=keyFn(item);
-        // Sans identifiant stable, ne pas deviner: éviter tout doublon ou mauvaise association.
-        if(!keys.length){skipped++;continue;}
-        if(keys.some(k=>known.has(k))){skipped++;continue;}
-        const copy=JSON.parse(JSON.stringify(item));
-        target.push(copy);keys.forEach(k=>known.add(k));added++;
-      }
-      return {added,skipped};
-    };
-    const students=addMissing(remoteStudents,localStudents,studentKeys);
-    const teachers=addMissing(remoteTeachers,localTeachers,teacherKeys);
-    if(!students.added&&!teachers.added){
-      const msg='Vérification terminée : aucune fiche Cloud absente à ajouter.\nCloud: '+remoteStudents.length+' élève(s), '+remoteTeachers.length+' professeur(s).\nLocal: '+localStudents.length+' élève(s), '+localTeachers.length+' professeur(s).\nAucune donnée n’a été modifiée.';
-      if(status)status.textContent=msg;alert(msg);return {students:0,teachers:0};
-    }
-    // Sauvegarde de sécurité avant la modification locale.
-    await avnAutoBackupCreate('Avant récupération sélective des personnes depuis Cloud');
-    try{localStorage.setItem(KEY,JSON.stringify(candidate));}
-    catch(e){throw new Error('Écriture locale impossible; les données actives n’ont pas été remplacées. '+(e.message||''));}
-    db=candidate;
-    try{renderAll();}catch(e){console.error('AVN render après récupération sélective',e);}
-    const msg='✅ Récupération locale terminée.\n\nÉlèves ajoutés: '+students.added+'\nProfesseurs ajoutés: '+teachers.added+'\nÉlèves Cloud examinés: '+remoteStudents.length+'\nProfesseurs Cloud examinés: '+remoteTeachers.length+'\nFiches ignorées (déjà présentes ou sans identifiant): '+(students.skipped+teachers.skipped)+'\n\nLes fiches existantes n’ont pas été modifiées. Le Cloud n’a pas été écrasé et aucun upload n’a été lancé. Vérifiez les listes avant toute synchronisation.';
-    if(status)status.textContent=msg;alert(msg);
-    return {students:students.added,teachers:teachers.added,cloudUpdatedAt:rows[0].updated_at||null};
-  }catch(e){
-    const msg='❌ Récupération interrompue.\n'+(e.message||e)+'\nAucune synchronisation ou suppression n’a été effectuée.';
-    if(status)status.textContent=msg;alert(msg);return false;
-  }
-}
-
 /* Ajout des actions Cloud dans la page Élèves sans modifier les fonctions existantes. */
 const _avnOriginalStudents=students;
-students=function(){_avnOriginalStudents.apply(this,arguments);const bar=document.querySelector('#content-eleves .toolbar');if(bar&&!bar.querySelector('.avn-student-cloud-actions')){const wrap=document.createElement('span');wrap.className='avn-student-cloud-actions';wrap.innerHTML='<button type="button" class="primary" onclick="return avnRecoverMissingPeopleFromCloud();">🛟 Récupérer élèves/professeurs Cloud</button><button type="button" class="primary" onclick="return avnStudentsCloudTest();">☁️ TEST SUPABASE</button><button type="button" class="primary" onclick="return avnCloudSyncUpload();">⬆️ Sauvegarder tout AVN</button><button type="button" class="secondary" onclick="return avnStudentsCloudUploadAll();">⬆️ Upload élèves</button><button type="button" class="secondary" onclick="return avnStudentsCloudSyncAll();">🔄 Sync complet</button><button type="button" class="secondary" onclick="return avnStudentsCloudDownloadMerge();">⬇️ Fusion Cloud</button><button type="button" class="secondary" onclick="return avnStudentsCloudAudit();">🧪 Audit sync</button><button type="button" class="secondary" onclick="return avnProcessStudentQueue();">📤 Vider la file</button>';bar.appendChild(wrap);}}
+students=function(){_avnOriginalStudents.apply(this,arguments);const bar=document.querySelector('#content-eleves .toolbar');if(bar&&!bar.querySelector('.avn-student-cloud-actions')){const wrap=document.createElement('span');wrap.className='avn-student-cloud-actions';wrap.innerHTML='<button type="button" class="primary" onclick="return avnStudentsCloudTest();">☁️ TEST SUPABASE</button><button type="button" class="primary" onclick="return avnCloudSyncUpload();">⬆️ Sauvegarder tout AVN</button><button type="button" class="secondary" onclick="return avnStudentsCloudUploadAll();">⬆️ Upload élèves</button><button type="button" class="secondary" onclick="return avnStudentsCloudSyncAll();">🔄 Sync complet</button><button type="button" class="secondary" onclick="return avnStudentsCloudDownloadMerge();">⬇️ Fusion Cloud</button><button type="button" class="secondary" onclick="return avnStudentsCloudAudit();">🧪 Audit sync</button><button type="button" class="secondary" onclick="return avnProcessStudentQueue();">📤 Vider la file</button>';bar.appendChild(wrap);}}
 
 
 /* === AVN ETAP 14 — PASSWORD RECOVERY V3 — ROBUST SUPABASE RECOVERY === */
@@ -4010,33 +4009,5 @@ avnBulletinDownloadWord=function(){avnArchiveBulletinFromCurrent();return avnV11
 
 /* V113 DOSYE ISTORIK + ACHIV: Tout attitude elèv klase pa moun/klas/ane; dosye konplè montre attitude ak lis tout bulletin yo.
 /* V112 SECURITY: Tout aksyon Attitude (afiche, chanje onglet, konsilte istorik, anrejistre) verifye wòl Administrateur/Direction. Wòl ki pa otorize pa resevwa done attitude nan dosye elèv la. */
-
-/* V126 — bouton de récupération persistant dans la barre Élèves.
-   N'agit que sur l'affichage; la récupération reste déclenchée manuellement. */
-(function avnV126EnsureRecoveryButton(){
-  function ensureButton(){
-    const root=document.getElementById('content-eleves');
-    if(!root) return;
-    const bar=root.querySelector('.toolbar');
-    if(!bar) return;
-    if(bar.querySelector('[data-avn-v126-recovery="1"]')) return;
-    const btn=document.createElement('button');
-    btn.type='button'; btn.className='primary';
-    btn.setAttribute('data-avn-v126-recovery','1');
-    btn.textContent='🛟 Récupérer élèves/professeurs Cloud';
-    btn.addEventListener('click',function(){
-      if(typeof window.avnRecoverMissingPeopleFromCloud==='function') window.avnRecoverMissingPeopleFromCloud();
-      else alert('Fonction de récupération indisponible. Rechargez le fichier AVN.');
-    });
-    bar.insertBefore(btn,bar.firstChild);
-  }
-  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',ensureButton);
-  else ensureButton();
-  const observer=new MutationObserver(ensureButton);
-  observer.observe(document.documentElement,{childList:true,subtree:true});
-  let tries=0;
-  const timer=setInterval(function(){ensureButton();if(++tries>=40)clearInterval(timer);},500);
-})();
-
 </script>
 </body></html>
