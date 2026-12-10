@@ -3408,6 +3408,19 @@ async function avnStudentCloudUpsert(s){
   return await r.json();
 }
 function avnCloudToLocalStudent(r){
+  // public.students.class_id se yon UUID Supabase; klas lokal AVN yo sèvi ak ID tankou c0/c1.
+  // Pa janm mete UUID Supabase la dirèkteman nan s.classe, paske sa ta kraze lyen ak db.classes.
+  // Sèlman remete yon ID lokal si li koresponn egzakteman ak yon klas ki deja nan db.classes.
+  const cloudClassId=String(r?.class_id||'').trim();
+  const studentRef=String(r?.student_code||r?.id||'').trim();
+  const enrollment=(db.enrollments||[]).find(e=>
+    String(e.student??e.studentId??e.eleveId??'')===studentRef &&
+    (!db.currentYear||!e.year||String(e.year)===String(db.currentYear)) &&
+    String(e.status||'').toUpperCase()!=='SORTI'
+  );
+  const localClass=(db.classes||[]).find(c=>String(c.id)===cloudClassId) ||
+    (enrollment?(db.classes||[]).find(c=>String(c.id)===String(enrollment.classId??enrollment.classeId??'')):null) || null;
+  const localClassId=localClass?String(localClass.id):'';
   return {
     id:r.student_code||r.id,
     nisu:r.student_code||'',
@@ -3429,8 +3442,8 @@ function avnCloudToLocalStudent(r){
     telephoneUrgence:r.emergency_phone||'',
     cin:r.cin_ninu||'',
     ninu:'',
-    class_id:r.class_id||'',
-    classe:r.class_id||'',
+    class_id:localClassId,
+    classe:localClassId,
     dateInscription:r.date_inscription||'',
     badgeCode:r.badge_code||'',
     adminNote:r.admin_note||''
