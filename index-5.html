@@ -3310,16 +3310,81 @@ async function avnCloudConnectionTest(){try{await avnCloudTest();alert('✅ Aks�
 function avnCloudStatusText(){if(!avnSupabaseSession?.access_token)avnLoadSupabaseSession();const m=getSyncMeta();return avnSupabaseSession?.access_token ? '☁️ Supabase: sesyon an sove sou aparèy la'+(m.lastSync?' · dènye sync '+new Date(m.lastSync).toLocaleString('fr-FR'):' · poko gen sync konfime') : '☁️ Supabase: pa gen sesyon lokal — login Cloud nesesè pou RLS/sync';}
 const _avnOriginalSave=save;
 save=function(){const ok=_avnOriginalSave.apply(this,arguments);if(ok!==false)avnCloudScheduleSave();return ok;};
+// Rekiperasyon additive: pran sèlman lyen elèv-klas ki manke nan snapshot Cloud la.
+// Pa ranplase baz lokal la, pa modifye liy Cloud yo, epi pa avanse remoteUpdatedAt.
+async function avnMergeMissingEnrollmentsFromCloud(){
+  if(!avnCloudIsReady()||!(await avnEnsureSupabaseSession()))return {status:'offline'};
+  if(avnCloudSaveInProgress||avnCloudSaveBusy||avnCloudPending)return {status:'busy'};
+  const startRaw=localStorage.getItem(KEY);
+  const r=await fetch(avnSupabaseEndpoint()+'?select=payload,updated_at&project_id=eq.'+encodeURIComponent(AVN_SUPABASE_PROJECT_ID),{headers:avnSupabaseHeaders()});
+  if(!r.ok)throw new Error('Cloud enrollment read '+r.status+': '+await r.text());
+  const rows=await r.json();
+  if(!rows.length||!rows[0].payload||typeof rows[0].payload!=='object')return {status:'no-cloud'};
+  const remote=rows[0].payload;
+  const remoteStamp=rows[0].updated_at||null;
+  if(localStorage.getItem(KEY)!==startRaw)return {status:'local-changed'};
+  const remoteStudents=Array.isArray(remote.students)?remote.students:[];
+  const localStudents=Array.isArray(db.students)?db.students:[];
+  const remoteClasses=Array.isArray(remote.classes)?remote.classes:[];
+  const localClasses=Array.isArray(db.classes)?db.classes:[];
+  const remoteEnrollments=Array.isArray(remote.enrollments)?remote.enrollments:[];
+  const studentMap=new Map();
+  for(const rs of remoteStudents){
+    const rid=String(rs?.id??'').trim();
+    const code=String(rs?.nisu??rs?.student_code??rs?.code??'').trim().toLowerCase();
+    const ls=localStudents.find(x=>rid&&String(x.id)===rid) || (code?localStudents.find(x=>String(x.nisu??x.student_code??x.code??'').trim().toLowerCase()===code):null);
+    if(ls&&rs)studentMap.set(rid,ls);
+  }
+  let added=0,conflicts=0,classesAdded=0;
+  const next=JSON.parse(JSON.stringify(db));
+  for(const re of remoteEnrollments){
+    const rid=String(re?.student??re?.studentId??re?.eleveId??'').trim();
+    const localStudent=studentMap.get(rid);
+    if(!localStudent)continue;
+    const year=String(re.year??next.currentYear??'');
+    const classId=String(re.classId??re.classeId??'').trim();
+    if(!classId)continue;
+    let localClass=next.classes.find(c=>String(c.id)===classId);
+    if(!localClass){
+      const rc=remoteClasses.find(c=>String(c.id)===classId);
+      if(rc){next.classes.push(JSON.parse(JSON.stringify(rc)));localClass=rc;classesAdded++;}
+    }
+    if(!localClass)continue;
+    const same=next.enrollments.find(e=>String(e.student??e.studentId??e.eleveId??'')===String(localStudent.id)&&String(e.year??'')===year);
+    if(same){
+      if(String(same.classId??same.classeId??'')!==classId&&String(same.status||'').toUpperCase()!=='SORTI')conflicts++;
+      continue;
+    }
+    const copy=JSON.parse(JSON.stringify(re));
+    copy.student=localStudent.id;
+    copy.year=year;
+    next.enrollments.push(copy);added++;
+  }
+  if(!added&&!classesAdded)return {status:conflicts?'conflict':'no-missing',conflicts};
+  // Double-check before commit: no local save occurred while we were preparing the merge.
+  if(localStorage.getItem(KEY)!==startRaw)return {status:'local-changed'};
+  localStorage.setItem(KEY,JSON.stringify(normalize(next)));
+  db=normalize(next);
+  renderAll();
+  return {status:'merged',added,classesAdded,conflicts,remoteStamp};
+}
+
 const _avnOriginalLogin=login;
 login=async function(){
   const before=localStorage.getItem(KEY);
   _avnOriginalLogin.apply(this,arguments);
   if(sessionUser){
     setTimeout(async()=>{
-      const meta=getSyncMeta();
       const cloudSessionReady=await avnEnsureSupabaseSession();
-      if(cloudSessionReady&&!meta.lastSync){await avnCloudAutoLoad();}
-      else if(cloudSessionReady){try{await avnCloudTest()}catch(e){console.warn('AVN cloud test:',e)}}
+      if(cloudSessionReady){
+        try{
+          const result=await avnMergeMissingEnrollmentsFromCloud();
+          const st=document.getElementById('avnAuthStatus');
+          if(st&&result.status==='merged')st.textContent='✅ Rekiperasyon klas: '+result.added+' lyen elèv-klas ajoute san ranplase done lokal yo.'+(result.conflicts?' '+result.conflicts+' konfli kite san chanjman.':'');
+          else if(st&&result.status==='conflict')st.textContent='⚠️ Gen '+result.conflicts+' konfli klas; done lokal yo rete san chanjman.';
+          await avnCloudTest();
+        }catch(e){console.warn('AVN enrollment recovery / cloud test:',e)}
+      }
       updateSession();
     },350);
   }
