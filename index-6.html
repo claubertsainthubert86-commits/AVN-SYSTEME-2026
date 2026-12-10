@@ -3371,23 +3371,32 @@ async function avnMergeMissingEnrollmentsFromCloud(){
 
 const _avnOriginalLogin=login;
 login=async function(){
-  const before=localStorage.getItem(KEY);
-  _avnOriginalLogin.apply(this,arguments);
-  if(sessionUser){
-    setTimeout(async()=>{
+  // Tann login fini nèt anvan rekiperasyon an: kont pèsonèl Cloud la ka pran
+  // plis pase 350 ms pou retounen; ansyen wrapper la te lanse rekiperasyon an twò bonè.
+  const loginResult=await _avnOriginalLogin.apply(this,arguments);
+  if(!loginResult||!sessionUser)return loginResult;
+  setTimeout(async()=>{
+    const st=document.getElementById('avnAuthStatus');
+    try{
       const cloudSessionReady=await avnEnsureSupabaseSession();
-      if(cloudSessionReady){
-        try{
-          const result=await avnMergeMissingEnrollmentsFromCloud();
-          const st=document.getElementById('avnAuthStatus');
-          if(st&&result.status==='merged')st.textContent='✅ Rekiperasyon klas: '+result.added+' lyen elèv-klas ajoute san ranplase done lokal yo.'+(result.conflicts?' '+result.conflicts+' konfli kite san chanjman.':'');
-          else if(st&&result.status==='conflict')st.textContent='⚠️ Gen '+result.conflicts+' konfli klas; done lokal yo rete san chanjman.';
-          await avnCloudTest();
-        }catch(e){console.warn('AVN enrollment recovery / cloud test:',e)}
+      if(!cloudSessionReady){if(st)st.textContent='⚠️ Sesyon Cloud poko disponib; afektasyon klas yo pa t rekipere.';return;}
+      const result=await avnMergeMissingEnrollmentsFromCloud();
+      if(st){
+        if(result.status==='merged')st.textContent='✅ Rekiperasyon klas: '+result.added+' lyen elèv-klas ajoute san ranplase done lokal yo.'+(result.classesAdded?' '+result.classesAdded+' klas ajoute.':'')+(result.conflicts?' '+result.conflicts+' konfli kite san chanjman.':'');
+        else if(result.status==='conflict')st.textContent='⚠️ Gen '+result.conflicts+' konfli klas; done lokal yo rete san chanjman.';
+        else if(result.status==='no-missing')st.textContent='✅ Cloud konekte. Pa gen afektasyon klas ki manke nan done Cloud yo.';
+        else if(result.status==='no-cloud')st.textContent='⚠️ Pa gen snapshot AVN nan Cloud pou rekipere afektasyon yo.';
+        else if(result.status==='busy')st.textContent='⏳ Yon operasyon Cloud ap fèt; rekiperasyon klas la ranvwaye.';
+        else if(result.status==='local-changed')st.textContent='⏳ Done lokal yo chanje pandan verifikasyon; rekiperasyon an kanpe san chanjman.';
+        else if(result.status==='offline')st.textContent='⚠️ Cloud pa disponib; afektasyon klas yo rete lokal.';
       }
-      updateSession();
-    },350);
-  }
+      await avnCloudTest();
+    }catch(e){
+      console.warn('AVN enrollment recovery / cloud test:',e);
+      if(st)st.textContent='❌ Rekiperasyon klas echwe: '+(e?.message||String(e));
+    }finally{updateSession();}
+  },0);
+  return loginResult;
 };
 const _avnOriginalLogout=logout;
 logout=function(){clearTimeout(avnCloudSaveTimer);avnSupabaseSignOut();return _avnOriginalLogout.apply(this,arguments)};
