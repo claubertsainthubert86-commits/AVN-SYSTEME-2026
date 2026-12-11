@@ -4208,18 +4208,26 @@ async function avnRecoverStudentClassesFromCloud(){
     if(!localStudent||!localClass){unmatched++;continue;}
     assignIfEmpty(localStudent,localClass,'enrollment');
   }
-  if(added){
+  // Konsève tout koreksyon klas la, kit se yon klas ki te vid (added)
+  // kit se yon ansyen referans ki pa koresponn ak klas sou aparèy sa a (repaired).
+  // Apre reparasyon an, pouse menm koreksyon an nan shared Cloud pou lòt kont yo.
+  if(added||repaired){
     localStorage.setItem(KEY,JSON.stringify(db));
     renderAll();
+    try{
+      if(navigator.onLine&&sessionUser&&typeof avnCloudIsReady==='function'&&avnCloudIsReady()){
+        setTimeout(()=>{try{avnCloudScheduleSave()}catch(e){console.warn('AVN class repair cloud save:',e)}},650);
+      }
+    }catch(e){console.warn('AVN class repair scheduling:',e)}
   }
   return {ok:true,added,repaired,fromStudentRecord,fromEnrollment,unmatched,conflicts,cloudUpdatedAt:rows[0].updated_at||null};
 }
 
-async function avnSharedCloudPoll(){if(!sessionUser||document.visibilityState==='hidden'||avnSharedSyncBusy)return;const active=document.activeElement;if(active&&['INPUT','TEXTAREA','SELECT'].includes(active.tagName))return;try{await avnSharedMergeNow();const classResult=await avnRecoverStudentClassesFromCloud();if(classResult?.added)console.log('AVN class association restored:',classResult);}catch(e){console.warn('AVN shared poll/class recovery:',e);const st=document.getElementById('avnAuthStatus');if(st)st.textContent='⚠️ Senkronizasyon an kanpe pou pwoteje done yo: '+e.message;}}
+async function avnSharedCloudPoll(){if(!sessionUser||document.visibilityState==='hidden'||avnSharedSyncBusy)return;const active=document.activeElement;if(active&&['INPUT','TEXTAREA','SELECT'].includes(active.tagName))return;try{await avnSharedMergeNow();const classResult=await avnRecoverStudentClassesFromCloud();if(classResult?.added||classResult?.repaired)console.log('AVN class association restored:',classResult);}catch(e){console.warn('AVN shared poll/class recovery:',e);const st=document.getElementById('avnAuthStatus');if(st)st.textContent='⚠️ Senkronizasyon an kanpe pou pwoteje done yo: '+e.message;}}
 function avnStartSharedCloudPolling(){if(avnSharedSyncPollTimer)clearInterval(avnSharedSyncPollTimer);avnSharedSyncPollTimer=setInterval(avnSharedCloudPoll,20000);}
 function avnStopSharedCloudPolling(){if(avnSharedSyncPollTimer)clearInterval(avnSharedSyncPollTimer);avnSharedSyncPollTimer=null;}
 const _avnSharedPreviousLogin=login;
-login=async function(){const result=await _avnSharedPreviousLogin.apply(this,arguments);let tries=0;const start=async()=>{if(!sessionUser){if(++tries<30)setTimeout(start,500);return;}try{if(await avnEnsureSupabaseSession()){await avnCloudAutoLoad();const classResult=await avnRecoverStudentClassesFromCloud();if(classResult?.added)console.log('AVN login class recovery:',classResult);avnStartSharedCloudPolling();}}catch(e){console.warn('AVN shared login/class recovery:',e);}};setTimeout(start,500);return result;};
+login=async function(){const result=await _avnSharedPreviousLogin.apply(this,arguments);let tries=0;const start=async()=>{if(!sessionUser){if(++tries<30)setTimeout(start,500);return;}try{if(await avnEnsureSupabaseSession()){await avnCloudAutoLoad();const classResult=await avnRecoverStudentClassesFromCloud();if(classResult?.added||classResult?.repaired)console.log('AVN login class recovery:',classResult);avnStartSharedCloudPolling();}}catch(e){console.warn('AVN shared login/class recovery:',e);}};setTimeout(start,500);return result;};
 const _avnSharedPreviousLogout=logout;
 logout=function(){avnStopSharedCloudPolling();return _avnSharedPreviousLogout.apply(this,arguments);};
 
