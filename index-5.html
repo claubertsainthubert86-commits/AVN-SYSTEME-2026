@@ -4115,11 +4115,96 @@ async function avnCloudLoad(){if(!(await avnEnsureSupabaseSession()))throw new E
 async function avnCloudAutoLoad(){try{if(!(await avnEnsureSupabaseSession()))throw new Error('Sesyon Supabase la pa disponib.');const row=await avnSharedFetchRow();const base=await avnSharedGetBaseline();if(base)return await avnSharedMergeNow();if(row){const remote=normalize(avnSharedClone(row.payload));if(JSON.stringify(normalize(avnSharedClone(db)))===JSON.stringify(remote)){await avnSharedSetBaseline(avnSharedClone(remote));return 'already-matched';}if(avnSharedHasLocalData()){const st=document.getElementById('avnAuthStatus');if(st)st.textContent='⚠️ Gen done lokal ak Cloud, men aparèy sa a poko gen baz konparezon. Pa gen done ki ranplase. Fè backup epi chwazi ⬇️ Cloud si se kopi Cloud la pou konsève.';return 'conflict-protected';}await avnSharedWriteLocal(remote);await avnSharedSetBaseline(avnSharedClone(remote));return 'download-empty-local';}return await avnSharedMergeNow();}catch(e){console.warn('AVN shared cloud sync:',e);const st=document.getElementById('avnAuthStatus');if(st)st.textContent='⚠️ Done lokal yo konsève. Cloud pa konfime: '+e.message;return 'offline';}}
 async function avnCloudSyncUpload(){if(!sessionUser)return alert('Session AVN expirée. Reconnectez-vous.');try{const t=await avnCloudSave(false);alert('✅ Chanjman yo senkronize avèk Cloud.\n'+new Date(t).toLocaleString('fr-FR'));}catch(e){alert('❌ Sync pa fèt: '+e.message);}}
 async function avnCloudSyncDownload(){if(!sessionUser)return alert('Session AVN expirée. Reconnectez-vous.');if(!confirm('Chaje kopi Cloud la sou aparèy sa a? Sa ap ranplase done lokal ki sou aparèy sa a. Fè yon backup anvan ou kontinye.'))return;try{const row=await avnCloudLoad();if(!row)return alert('Pa gen done AVN sou Cloud.');alert('✅ Kopi Cloud la chaje.');}catch(e){alert('❌ Chajman echwe: '+e.message);}}
-async function avnSharedCloudPoll(){if(!sessionUser||document.visibilityState==='hidden'||avnSharedSyncBusy)return;const active=document.activeElement;if(active&&['INPUT','TEXTAREA','SELECT'].includes(active.tagName))return;try{await avnSharedMergeNow();}catch(e){console.warn('AVN shared poll:',e);const st=document.getElementById('avnAuthStatus');if(st)st.textContent='⚠️ Senkronizasyon an kanpe pou pwoteje done yo: '+e.message;}}
+async function avnRecoverStudentClassesFromCloud(){
+  if(!navigator.onLine || !(await avnEnsureSupabaseSession())) return {ok:false,reason:'offline-or-no-cloud-session'};
+  const url=avnSupabaseEndpoint()+'?select=payload,updated_at&project_id=eq.'+encodeURIComponent(AVN_SUPABASE_PROJECT_ID);
+  const response=await fetch(url,{headers:avnSupabaseHeaders()});
+  if(!response.ok) throw new Error('Cloud class recovery READ '+response.status+': '+(await response.text()).slice(0,300));
+  const rows=await response.json();
+  if(!Array.isArray(rows)||!rows.length) return {ok:true,added:0,reason:'no-cloud-snapshot'};
+  let remote=rows[0].payload;
+  if(typeof remote==='string'){try{remote=JSON.parse(remote)}catch(_){return {ok:false,reason:'invalid-cloud-payload'}};}
+  if(!remote||typeof remote!=='object'||Array.isArray(remote)) return {ok:false,reason:'invalid-cloud-payload'};
+  const remoteStudents=Array.isArray(remote.students)?remote.students:[];
+  const remoteClasses=Array.isArray(remote.classes)?remote.classes:[];
+  const remoteEnrollments=Array.isArray(remote.enrollments)?remote.enrollments:[];
+  if(!remoteStudents.length||!remoteClasses.length) return {ok:true,added:0,reason:'class-data-incomplete'};
+  const norm=v=>String(v??'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+  const getCode=st=>String(st?.nisu||st?.student_code||st?.code||st?.matricule||'').trim();
+  const getClassRef=st=>st?.classe??st?.classId??st?.classeId??st?.class_id??st?.currentClassId??st?.currentClass??st?.class??st?.className??st?.class_name??st?.classeName??st?.niveau??st?.grade??'';
+  const remoteStudentCodeById=new Map();
+  const remoteStudentByCode=new Map();
+  remoteStudents.forEach(st=>{
+    const id=String(st?.id??'').trim(),code=getCode(st);
+    if(id&&code)remoteStudentCodeById.set(id,code);
+    if(code)remoteStudentByCode.set(code,st);
+  });
+  const remoteClassById=new Map();
+  const remoteClassByName=new Map();
+  remoteClasses.forEach(cl=>{
+    const id=String(cl?.id??'').trim();
+    const name=String(cl?.name||cl?.nom||cl?.className||cl?.class_name||cl?.label||'').trim();
+    if(id)remoteClassById.set(id,cl);
+    if(name)remoteClassByName.set(norm(name),cl);
+  });
+  const localStudentByCode=new Map((db.students||[]).map(st=>[String(avnStudentCode(st)),st]).filter(([code])=>code));
+  const localStudentById=new Map((db.students||[]).map(st=>[String(st.id??''),st]).filter(([id])=>id));
+  const localClassByName=new Map((db.classes||[]).flatMap(cl=>{
+    const name=String(cl?.name||cl?.nom||cl?.className||cl?.class_name||cl?.label||'').trim();
+    return name?[[norm(name),cl]]:[];
+  }));
+  const resolveLocalClass=ref=>{
+    if(ref&&typeof ref==='object')ref=ref.id??ref.classId??ref.classeId??ref.class_id??ref.name??ref.className??ref.classeName??ref.label??'';
+    const key=String(ref??'').trim();if(!key)return null;
+    let remoteClass=remoteClassById.get(key)||remoteClassByName.get(norm(key));
+    const name=String(remoteClass?.name||remoteClass?.nom||remoteClass?.className||remoteClass?.class_name||remoteClass?.label||'').trim();
+    return (db.classes||[]).find(cl=>String(cl.id)===key) || (name?localClassByName.get(norm(name)):null) || localClassByName.get(norm(key)) || null;
+  };
+  const year=String(db.currentYear||remote.currentYear||'').trim();
+  let added=0,unmatched=0,conflicts=0,fromStudentRecord=0,fromEnrollment=0;
+  const assignIfEmpty=(localStudent,localClass,source)=>{
+    if(!localStudent||!localClass)return false;
+    const existing=String(localStudent.classe??localStudent.classId??localStudent.classeId??'').trim();
+    if(existing){
+      const existingClass=(db.classes||[]).find(cl=>String(cl.id)===existing)||localClassByName.get(norm(existing));
+      if(existingClass&&String(existingClass.id)!==String(localClass.id))conflicts++;
+      return false;
+    }
+    localStudent.classe=String(localClass.id);
+    if(source==='student')fromStudentRecord++;else fromEnrollment++;
+    added++;return true;
+  };
+  // 1) First use the class field already stored on each full Cloud student record.
+  remoteStudents.forEach(remoteStudent=>{
+    const code=getCode(remoteStudent),id=String(remoteStudent?.id??'').trim();
+    const localStudent=(code&&localStudentByCode.get(code))||localStudentById.get(id);
+    const localClass=resolveLocalClass(getClassRef(remoteStudent));
+    if(localStudent&&localClass)assignIfEmpty(localStudent,localClass,'student');
+  });
+  // 2) Then use active enrollment rows as a fallback for students without a direct class.
+  for(const enr of remoteEnrollments){
+    if(!enr||String(enr.status||'').toUpperCase()==='SORTI')continue;
+    if(year&&enr.year&&String(enr.year)!==year)continue;
+    const remoteStudentId=String(enr.student??enr.studentId??enr.eleveId??'').trim();
+    const code=remoteStudentCodeById.get(remoteStudentId)||remoteStudentId;
+    const localStudent=localStudentByCode.get(code)||localStudentById.get(remoteStudentId);
+    const classRef=enr.classId??enr.classeId??enr.class_id??enr.classe??enr.className??enr.class_name??enr.class??'';
+    const localClass=resolveLocalClass(classRef);
+    if(!localStudent||!localClass){unmatched++;continue;}
+    assignIfEmpty(localStudent,localClass,'enrollment');
+  }
+  if(added){
+    localStorage.setItem(KEY,JSON.stringify(db));
+    renderAll();
+  }
+  return {ok:true,added,fromStudentRecord,fromEnrollment,unmatched,conflicts,cloudUpdatedAt:rows[0].updated_at||null};
+}
+
+async function avnSharedCloudPoll(){if(!sessionUser||document.visibilityState==='hidden'||avnSharedSyncBusy)return;const active=document.activeElement;if(active&&['INPUT','TEXTAREA','SELECT'].includes(active.tagName))return;try{await avnSharedMergeNow();const classResult=await avnRecoverStudentClassesFromCloud();if(classResult?.added)console.log('AVN class association restored:',classResult);}catch(e){console.warn('AVN shared poll/class recovery:',e);const st=document.getElementById('avnAuthStatus');if(st)st.textContent='⚠️ Senkronizasyon an kanpe pou pwoteje done yo: '+e.message;}}
 function avnStartSharedCloudPolling(){if(avnSharedSyncPollTimer)clearInterval(avnSharedSyncPollTimer);avnSharedSyncPollTimer=setInterval(avnSharedCloudPoll,20000);}
 function avnStopSharedCloudPolling(){if(avnSharedSyncPollTimer)clearInterval(avnSharedSyncPollTimer);avnSharedSyncPollTimer=null;}
 const _avnSharedPreviousLogin=login;
-login=async function(){const result=await _avnSharedPreviousLogin.apply(this,arguments);let tries=0;const start=async()=>{if(!sessionUser){if(++tries<30)setTimeout(start,500);return;}try{if(await avnEnsureSupabaseSession()){await avnCloudAutoLoad();avnStartSharedCloudPolling();}}catch(e){console.warn('AVN shared login sync:',e);}};setTimeout(start,500);return result;};
+login=async function(){const result=await _avnSharedPreviousLogin.apply(this,arguments);let tries=0;const start=async()=>{if(!sessionUser){if(++tries<30)setTimeout(start,500);return;}try{if(await avnEnsureSupabaseSession()){await avnCloudAutoLoad();const classResult=await avnRecoverStudentClassesFromCloud();if(classResult?.added)console.log('AVN login class recovery:',classResult);avnStartSharedCloudPolling();}}catch(e){console.warn('AVN shared login/class recovery:',e);}};setTimeout(start,500);return result;};
 const _avnSharedPreviousLogout=logout;
 logout=function(){avnStopSharedCloudPolling();return _avnSharedPreviousLogout.apply(this,arguments);};
 
