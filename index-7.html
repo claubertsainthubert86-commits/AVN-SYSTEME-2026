@@ -3310,6 +3310,25 @@ async function avnCloudConnectionTest(){try{await avnCloudTest();alert('✅ Aks�
 function avnCloudStatusText(){if(!avnSupabaseSession?.access_token)avnLoadSupabaseSession();const m=getSyncMeta();return avnSupabaseSession?.access_token ? '☁️ Supabase: sesyon an sove sou aparèy la'+(m.lastSync?' · dènye sync '+new Date(m.lastSync).toLocaleString('fr-FR'):' · poko gen sync konfime') : '☁️ Supabase: pa gen sesyon lokal — login Cloud nesesè pou RLS/sync';}
 const _avnOriginalSave=save;
 save=function(){const ok=_avnOriginalSave.apply(this,arguments);if(ok!==false)avnCloudScheduleSave();return ok;};
+// Dyagnostik Cloud san okenn ekriti: verifye si afektasyon Jasmin Mackenley la rive nan snapshot la.
+async function avnDiagnoseJasminCloudEnrollment(){
+  if(!avnCloudIsReady()||!(await avnEnsureSupabaseSession()))return 'DIAGNOSTIC: pa gen sesyon Cloud.';
+  const r=await fetch(avnSupabaseEndpoint()+'?select=payload,updated_at&project_id=eq.'+encodeURIComponent(AVN_SUPABASE_PROJECT_ID),{headers:avnSupabaseHeaders()});
+  if(!r.ok)throw new Error('Diagnostic Cloud '+r.status+': '+await r.text());
+  const rows=await r.json();
+  if(!rows.length)return 'DIAGNOSTIC: pa gen snapshot Cloud pou pwojè sa a.';
+  const p=rows[0].payload||{};
+  const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+  const students=Array.isArray(p.students)?p.students:[];
+  const enrollments=Array.isArray(p.enrollments)?p.enrollments:[];
+  const classes=Array.isArray(p.classes)?p.classes:[];
+  const st=students.find(x=>norm([x.prenom,x.nom].join(' '))===norm('Jasmin Mackenley'));
+  if(!st)return 'DIAGNOSTIC Cloud: Jasmin Mackenley pa jwenn nan snapshot la. Elèv Cloud='+students.length+'; afektasyon='+enrollments.length+'.';
+  const es=enrollments.filter(e=>String(e.student??e.studentId??e.eleveId??'')===String(st.id));
+  const details=es.map(e=>{const cid=String(e.classId??e.classeId??'');const c=classes.find(x=>String(x.id)===cid);return (c?.name||c?.nom||cid||'klas san ID')+' ('+(e.year||'ane?')+')';});
+  return 'DIAGNOSTIC Cloud: Jasmin jwenn; ID='+String(st.id||'—')+'; afektasyon li='+es.length+'; klas='+(details.join(', ')||'okenn')+'. Total afektasyon Cloud='+enrollments.length+'.';
+}
+
 // Rekiperasyon additive: pran sèlman lyen elèv-klas ki manke nan snapshot Cloud la.
 // Pa ranplase baz lokal la, pa modifye liy Cloud yo, epi pa avanse remoteUpdatedAt.
 async function avnMergeMissingEnrollmentsFromCloud(){
@@ -3371,32 +3390,28 @@ async function avnMergeMissingEnrollmentsFromCloud(){
 
 const _avnOriginalLogin=login;
 login=async function(){
-  // Tann login fini nèt anvan rekiperasyon an: kont pèsonèl Cloud la ka pran
-  // plis pase 350 ms pou retounen; ansyen wrapper la te lanse rekiperasyon an twò bonè.
-  const loginResult=await _avnOriginalLogin.apply(this,arguments);
-  if(!loginResult||!sessionUser)return loginResult;
-  setTimeout(async()=>{
-    const st=document.getElementById('avnAuthStatus');
-    try{
+  const before=localStorage.getItem(KEY);
+  _avnOriginalLogin.apply(this,arguments);
+  if(sessionUser){
+    setTimeout(async()=>{
       const cloudSessionReady=await avnEnsureSupabaseSession();
-      if(!cloudSessionReady){if(st)st.textContent='⚠️ Sesyon Cloud poko disponib; afektasyon klas yo pa t rekipere.';return;}
-      const result=await avnMergeMissingEnrollmentsFromCloud();
-      if(st){
-        if(result.status==='merged')st.textContent='✅ Rekiperasyon klas: '+result.added+' lyen elèv-klas ajoute san ranplase done lokal yo.'+(result.classesAdded?' '+result.classesAdded+' klas ajoute.':'')+(result.conflicts?' '+result.conflicts+' konfli kite san chanjman.':'');
-        else if(result.status==='conflict')st.textContent='⚠️ Gen '+result.conflicts+' konfli klas; done lokal yo rete san chanjman.';
-        else if(result.status==='no-missing')st.textContent='✅ Cloud konekte. Pa gen afektasyon klas ki manke nan done Cloud yo.';
-        else if(result.status==='no-cloud')st.textContent='⚠️ Pa gen snapshot AVN nan Cloud pou rekipere afektasyon yo.';
-        else if(result.status==='busy')st.textContent='⏳ Yon operasyon Cloud ap fèt; rekiperasyon klas la ranvwaye.';
-        else if(result.status==='local-changed')st.textContent='⏳ Done lokal yo chanje pandan verifikasyon; rekiperasyon an kanpe san chanjman.';
-        else if(result.status==='offline')st.textContent='⚠️ Cloud pa disponib; afektasyon klas yo rete lokal.';
+      if(cloudSessionReady){
+        try{
+          const diagnostic=await avnDiagnoseJasminCloudEnrollment();
+          const diagStatus=document.getElementById('avnAuthStatus');
+          if(diagStatus)diagStatus.textContent=diagnostic;
+          const result=await avnMergeMissingEnrollmentsFromCloud();
+          const st=document.getElementById('avnAuthStatus');
+          if(st&&result.status==='merged')st.textContent='✅ Rekiperasyon klas: '+result.added+' lyen elèv-klas ajoute san ranplase done lokal yo.'+(result.conflicts?' '+result.conflicts+' konfli kite san chanjman.':'');
+          else if(st&&result.status==='conflict')st.textContent='⚠️ Gen '+result.conflicts+' konfli klas; done lokal yo rete san chanjman.';
+          await avnCloudTest();
+          const finalStatus=document.getElementById('avnAuthStatus');
+          if(finalStatus&&result.status!=='merged'&&result.status!=='conflict')finalStatus.textContent=diagnostic+' Rekiperasyon: '+result.status+'.';
+        }catch(e){const st=document.getElementById('avnAuthStatus');if(st)st.textContent='Erè dyagnostik Cloud: '+(e.message||e);console.warn('AVN enrollment recovery / cloud test:',e)}
       }
-      await avnCloudTest();
-    }catch(e){
-      console.warn('AVN enrollment recovery / cloud test:',e);
-      if(st)st.textContent='❌ Rekiperasyon klas echwe: '+(e?.message||String(e));
-    }finally{updateSession();}
-  },0);
-  return loginResult;
+      updateSession();
+    },350);
+  }
 };
 const _avnOriginalLogout=logout;
 logout=function(){clearTimeout(avnCloudSaveTimer);avnSupabaseSignOut();return _avnOriginalLogout.apply(this,arguments)};
