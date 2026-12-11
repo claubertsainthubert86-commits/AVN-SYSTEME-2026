@@ -3310,105 +3310,16 @@ async function avnCloudConnectionTest(){try{await avnCloudTest();alert('✅ Aks�
 function avnCloudStatusText(){if(!avnSupabaseSession?.access_token)avnLoadSupabaseSession();const m=getSyncMeta();return avnSupabaseSession?.access_token ? '☁️ Supabase: sesyon an sove sou aparèy la'+(m.lastSync?' · dènye sync '+new Date(m.lastSync).toLocaleString('fr-FR'):' · poko gen sync konfime') : '☁️ Supabase: pa gen sesyon lokal — login Cloud nesesè pou RLS/sync';}
 const _avnOriginalSave=save;
 save=function(){const ok=_avnOriginalSave.apply(this,arguments);if(ok!==false)avnCloudScheduleSave();return ok;};
-// Dyagnostik Cloud san okenn ekriti: verifye si afektasyon Jasmin Mackenley la rive nan snapshot la.
-async function avnDiagnoseJasminCloudEnrollment(){
-  if(!avnCloudIsReady()||!(await avnEnsureSupabaseSession()))return 'DIAGNOSTIC: pa gen sesyon Cloud.';
-  const r=await fetch(avnSupabaseEndpoint()+'?select=payload,updated_at&project_id=eq.'+encodeURIComponent(AVN_SUPABASE_PROJECT_ID),{headers:avnSupabaseHeaders()});
-  if(!r.ok)throw new Error('Diagnostic Cloud '+r.status+': '+await r.text());
-  const rows=await r.json();
-  if(!rows.length)return 'DIAGNOSTIC: pa gen snapshot Cloud pou pwojè sa a.';
-  const p=rows[0].payload||{};
-  const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
-  const students=Array.isArray(p.students)?p.students:[];
-  const enrollments=Array.isArray(p.enrollments)?p.enrollments:[];
-  const classes=Array.isArray(p.classes)?p.classes:[];
-  const st=students.find(x=>norm([x.prenom,x.nom].join(' '))===norm('Jasmin Mackenley'));
-  if(!st)return 'DIAGNOSTIC Cloud: Jasmin Mackenley pa jwenn nan snapshot la. Elèv Cloud='+students.length+'; afektasyon='+enrollments.length+'.';
-  const es=enrollments.filter(e=>String(e.student??e.studentId??e.eleveId??'')===String(st.id));
-  const details=es.map(e=>{const cid=String(e.classId??e.classeId??'');const c=classes.find(x=>String(x.id)===cid);return (c?.name||c?.nom||cid||'klas san ID')+' ('+(e.year||'ane?')+')';});
-  return 'DIAGNOSTIC Cloud: Jasmin jwenn; ID='+String(st.id||'—')+'; afektasyon li='+es.length+'; klas='+(details.join(', ')||'okenn')+'. Total afektasyon Cloud='+enrollments.length+'.';
-}
-
-// Rekiperasyon additive: pran sèlman lyen elèv-klas ki manke nan snapshot Cloud la.
-// Pa ranplase baz lokal la, pa modifye liy Cloud yo, epi pa avanse remoteUpdatedAt.
-async function avnMergeMissingEnrollmentsFromCloud(){
-  if(!avnCloudIsReady()||!(await avnEnsureSupabaseSession()))return {status:'offline'};
-  if(avnCloudSaveInProgress||avnCloudSaveBusy||avnCloudPending)return {status:'busy'};
-  const startRaw=localStorage.getItem(KEY);
-  const r=await fetch(avnSupabaseEndpoint()+'?select=payload,updated_at&project_id=eq.'+encodeURIComponent(AVN_SUPABASE_PROJECT_ID),{headers:avnSupabaseHeaders()});
-  if(!r.ok)throw new Error('Cloud enrollment read '+r.status+': '+await r.text());
-  const rows=await r.json();
-  if(!rows.length||!rows[0].payload||typeof rows[0].payload!=='object')return {status:'no-cloud'};
-  const remote=rows[0].payload;
-  const remoteStamp=rows[0].updated_at||null;
-  if(localStorage.getItem(KEY)!==startRaw)return {status:'local-changed'};
-  const remoteStudents=Array.isArray(remote.students)?remote.students:[];
-  const localStudents=Array.isArray(db.students)?db.students:[];
-  const remoteClasses=Array.isArray(remote.classes)?remote.classes:[];
-  const localClasses=Array.isArray(db.classes)?db.classes:[];
-  const remoteEnrollments=Array.isArray(remote.enrollments)?remote.enrollments:[];
-  const studentMap=new Map();
-  for(const rs of remoteStudents){
-    const rid=String(rs?.id??'').trim();
-    const code=String(rs?.nisu??rs?.student_code??rs?.code??'').trim().toLowerCase();
-    const ls=localStudents.find(x=>rid&&String(x.id)===rid) || (code?localStudents.find(x=>String(x.nisu??x.student_code??x.code??'').trim().toLowerCase()===code):null);
-    if(ls&&rs)studentMap.set(rid,ls);
-  }
-  let added=0,conflicts=0,classesAdded=0;
-  const next=JSON.parse(JSON.stringify(db));
-  for(const re of remoteEnrollments){
-    const rid=String(re?.student??re?.studentId??re?.eleveId??'').trim();
-    const localStudent=studentMap.get(rid);
-    if(!localStudent)continue;
-    const year=String(re.year??next.currentYear??'');
-    const classId=String(re.classId??re.classeId??'').trim();
-    if(!classId)continue;
-    let localClass=next.classes.find(c=>String(c.id)===classId);
-    if(!localClass){
-      const rc=remoteClasses.find(c=>String(c.id)===classId);
-      if(rc){next.classes.push(JSON.parse(JSON.stringify(rc)));localClass=rc;classesAdded++;}
-    }
-    if(!localClass)continue;
-    const same=next.enrollments.find(e=>String(e.student??e.studentId??e.eleveId??'')===String(localStudent.id)&&String(e.year??'')===year);
-    if(same){
-      if(String(same.classId??same.classeId??'')!==classId&&String(same.status||'').toUpperCase()!=='SORTI')conflicts++;
-      continue;
-    }
-    const copy=JSON.parse(JSON.stringify(re));
-    copy.student=localStudent.id;
-    copy.year=year;
-    next.enrollments.push(copy);added++;
-  }
-  if(!added&&!classesAdded)return {status:conflicts?'conflict':'no-missing',conflicts};
-  // Double-check before commit: no local save occurred while we were preparing the merge.
-  if(localStorage.getItem(KEY)!==startRaw)return {status:'local-changed'};
-  localStorage.setItem(KEY,JSON.stringify(normalize(next)));
-  db=normalize(next);
-  renderAll();
-  return {status:'merged',added,classesAdded,conflicts,remoteStamp};
-}
-
 const _avnOriginalLogin=login;
 login=async function(){
   const before=localStorage.getItem(KEY);
   _avnOriginalLogin.apply(this,arguments);
   if(sessionUser){
     setTimeout(async()=>{
+      const meta=getSyncMeta();
       const cloudSessionReady=await avnEnsureSupabaseSession();
-      if(cloudSessionReady){
-        try{
-          const diagnostic=await avnDiagnoseJasminCloudEnrollment();
-          const diagStatus=document.getElementById('avnAuthStatus');
-          if(diagStatus)diagStatus.textContent=diagnostic;
-          const result=await avnMergeMissingEnrollmentsFromCloud();
-          const st=document.getElementById('avnAuthStatus');
-          if(st&&result.status==='merged')st.textContent='✅ Rekiperasyon klas: '+result.added+' lyen elèv-klas ajoute san ranplase done lokal yo.'+(result.conflicts?' '+result.conflicts+' konfli kite san chanjman.':'');
-          else if(st&&result.status==='conflict')st.textContent='⚠️ Gen '+result.conflicts+' konfli klas; done lokal yo rete san chanjman.';
-          await avnCloudTest();
-          const finalStatus=document.getElementById('avnAuthStatus');
-          if(finalStatus&&result.status!=='merged'&&result.status!=='conflict')finalStatus.textContent=diagnostic+' Rekiperasyon: '+result.status+'.';
-        }catch(e){const st=document.getElementById('avnAuthStatus');if(st)st.textContent='Erè dyagnostik Cloud: '+(e.message||e);console.warn('AVN enrollment recovery / cloud test:',e)}
-      }
+      if(cloudSessionReady&&!meta.lastSync){await avnCloudAutoLoad();}
+      else if(cloudSessionReady){try{await avnCloudTest()}catch(e){console.warn('AVN cloud test:',e)}}
       updateSession();
     },350);
   }
@@ -4183,5 +4094,34 @@ avnBulletinDownloadWord=function(){avnArchiveBulletinFromCurrent();return avnV11
 
 /* V113 DOSYE ISTORIK + ACHIV: Tout attitude elèv klase pa moun/klas/ane; dosye konplè montre attitude ak lis tout bulletin yo.
 /* V112 SECURITY: Tout aksyon Attitude (afiche, chanje onglet, konsilte istorik, anrejistre) verifye wòl Administrateur/Direction. Wòl ki pa otorize pa resevwa done attitude nan dosye elèv la. */
+</script>
+
+<script>
+/* AVN shared multi-account sync — safe three-way merge. */
+const AVN_SHARED_SYNC_BASELINE_DB='AVN_SHARED_SYNC_BASELINE_V1';
+let avnSharedSyncPollTimer=null;
+let avnSharedSyncBusy=false;
+function avnSharedClone(value){return JSON.parse(JSON.stringify(value));}
+function avnSharedBaselineOpen(){return new Promise((resolve,reject)=>{if(!window.indexedDB)return reject(new Error('IndexedDB pa disponib sou navigatè sa a.'));const req=indexedDB.open(AVN_SHARED_SYNC_BASELINE_DB,1);req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains('state'))req.result.createObjectStore('state');};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error||new Error('Baseline IndexedDB pa ouvri.'));});}
+async function avnSharedGetBaseline(){const d=await avnSharedBaselineOpen();return new Promise((resolve,reject)=>{const tx=d.transaction('state','readonly'),q=tx.objectStore('state').get('baseline');q.onsuccess=()=>resolve(q.result||null);q.onerror=()=>reject(q.error);tx.oncomplete=()=>d.close();});}
+async function avnSharedSetBaseline(value){const d=await avnSharedBaselineOpen();return new Promise((resolve,reject)=>{const tx=d.transaction('state','readwrite');tx.objectStore('state').put(value,'baseline');tx.oncomplete=()=>{d.close();resolve(true);};tx.onerror=()=>{d.close();reject(tx.error||new Error('Pa kapab konsève baz senkronizasyon an.'));};tx.onabort=()=>{d.close();reject(tx.error||new Error('Konsèvasyon baz senkronizasyon an anile.'));};});}
+async function avnSharedFetchRow(){const url=avnSupabaseEndpoint()+'?select=project_id,payload,updated_at&project_id=eq.'+encodeURIComponent(AVN_SUPABASE_PROJECT_ID);const r=await fetch(url,{headers:avnSupabaseHeaders()});if(!r.ok)throw new Error('Lekti Cloud '+r.status+': '+await r.text());const rows=await r.json();return rows[0]||null;}
+async function avnSharedWriteLocal(payload){const candidate=normalize(avnSharedClone(payload));const changed=JSON.stringify(candidate)!==JSON.stringify(db);try{localStorage.setItem(KEY,JSON.stringify(candidate));}catch(e){throw new Error('Cloud la reponn, men navigatè a pa gen ase espas pou konsève kopi lokal la. Pa fèmen paj la; ekspòte yon backup.');}db=candidate;if(changed)renderAll();updateSession();return candidate;}
+function avnSharedHasLocalData(){try{for(const k of Object.keys(blank)){if(k==='users'){if((db.users||[]).some(u=>String(u?.username||'').toLowerCase()!=='admin'))return true;continue;}if(JSON.stringify(db?.[k])!==JSON.stringify(blank[k]))return true;}return false;}catch(_){return true;}}
+async function avnSharedVerifySessionRole(){if(!sessionUser)throw new Error('Pa gen sesyon AVN aktif.');const authId=avnSupabaseSession?.user?.id;if(!authId)throw new Error('Idantite Supabase la pa disponib.');const url=avnSupabaseEndpoint('school_members')+'?select=role&school_id=eq.'+encodeURIComponent(AVN_SCHOOL_ID)+'&user_id=eq.'+encodeURIComponent(authId)+'&active=eq.true';const r=await fetch(url,{headers:avnSupabaseHeaders()});if(!r.ok)throw new Error('Verifikasyon wòl Cloud '+r.status+': '+await r.text());const rows=await r.json();if(!rows.length||String(rows[0].role||'')!==String(sessionUser.role||''))throw new Error('Wòl kont AVN lan pa koresponn ak kont Cloud aktif la. Senkronizasyon bloke pou pwoteje otorizasyon yo.');return true;}
+async function avnSharedMergeNow(){if(avnSharedSyncBusy)throw new Error('Senkronizasyon deja an kou.');avnSharedSyncBusy=true;const sentLocal=avnSharedClone(db);try{if(!(await avnEnsureSupabaseSession()))throw new Error('Sesyon Supabase la pa aktif.');await avnSharedVerifySessionRole();const base=await avnSharedGetBaseline();const body={p_project_id:AVN_SUPABASE_PROJECT_ID,p_school_id:AVN_SCHOOL_ID,p_base:base,p_local:sentLocal};const r=await fetch(AVN_SUPABASE_URL.replace(/\/$/,'')+'/rest/v1/rpc/avn_sync_merge',{method:'POST',headers:avnSupabaseHeaders(),body:JSON.stringify(body)});if(!r.ok){const msg=await r.text();throw new Error(msg.includes('AVN_SYNC_CONFLICT')?'Konfli sou menm dosye a: chanjman lokal yo rete konsève. Okenn done pa ranplase. Fòk konfli a verifye anvan pwochen sync.':'Senkronizasyon Cloud '+r.status+': '+msg);}const result=await r.json();if(!result?.ok||!result?.payload)throw new Error('Repons Cloud la pa konplè; pa konsidere sync la reyisi.');const currentStillMatches=JSON.stringify(db)===JSON.stringify(sentLocal);if(currentStillMatches){await avnSharedWriteLocal(result.payload);}else{/* Pa ranplase yon chanjman lokal ki fèt pandan demann Cloud la t ap mache. Nou mete baz la ajou; pwochen sync lan ap voye chanjman ki pi resan an. */await avnSharedSetBaseline(avnSharedClone(normalize(avnSharedClone(result.payload))));setTimeout(()=>{try{avnCloudScheduleSave()}catch(e){console.warn('AVN deferred shared sync:',e)}},750);}if(currentStillMatches)await avnSharedSetBaseline(avnSharedClone(result.payload));const old=getSyncMeta();setSyncMeta(Object.assign({},old,{lastSync:new Date().toISOString(),direction:'merge',remoteUpdatedAt:result.updated_at||null,sharedSyncVersion:1}));const st=document.getElementById('avnAuthStatus');if(st)st.textContent=currentStillMatches?'☁️ Tout chanjman ki pa an konfli yo senkronize. Dènye sync: '+new Date().toLocaleTimeString('fr-FR'):'⚠️ Gen yon chanjman lokal ki fèt pandan sync la; li rete konsève epi li pral voye nan pwochen sync.';return result.updated_at||new Date().toISOString();}finally{avnSharedSyncBusy=false;}}
+async function avnCloudSave(silent=true){return avnSharedMergeNow();}
+async function avnCloudLoad(){if(!(await avnEnsureSupabaseSession()))throw new Error('Sesyon Supabase la pa aktif.');const row=await avnSharedFetchRow();if(!row)return null;await avnSharedWriteLocal(row.payload);await avnSharedSetBaseline(avnSharedClone(normalize(row.payload)));const m=getSyncMeta();setSyncMeta(Object.assign({},m,{lastSync:new Date().toISOString(),direction:'download',remoteUpdatedAt:row.updated_at||null,sharedSyncVersion:1}));return row;}
+async function avnCloudAutoLoad(){try{if(!(await avnEnsureSupabaseSession()))throw new Error('Sesyon Supabase la pa disponib.');const row=await avnSharedFetchRow();const base=await avnSharedGetBaseline();if(base)return await avnSharedMergeNow();if(row){const remote=normalize(avnSharedClone(row.payload));if(JSON.stringify(normalize(avnSharedClone(db)))===JSON.stringify(remote)){await avnSharedSetBaseline(avnSharedClone(remote));return 'already-matched';}if(avnSharedHasLocalData()){const st=document.getElementById('avnAuthStatus');if(st)st.textContent='⚠️ Gen done lokal ak Cloud, men aparèy sa a poko gen baz konparezon. Pa gen done ki ranplase. Fè backup epi chwazi ⬇️ Cloud si se kopi Cloud la pou konsève.';return 'conflict-protected';}await avnSharedWriteLocal(remote);await avnSharedSetBaseline(avnSharedClone(remote));return 'download-empty-local';}return await avnSharedMergeNow();}catch(e){console.warn('AVN shared cloud sync:',e);const st=document.getElementById('avnAuthStatus');if(st)st.textContent='⚠️ Done lokal yo konsève. Cloud pa konfime: '+e.message;return 'offline';}}
+async function avnCloudSyncUpload(){if(!sessionUser)return alert('Session AVN expirée. Reconnectez-vous.');try{const t=await avnCloudSave(false);alert('✅ Chanjman yo senkronize avèk Cloud.\n'+new Date(t).toLocaleString('fr-FR'));}catch(e){alert('❌ Sync pa fèt: '+e.message);}}
+async function avnCloudSyncDownload(){if(!sessionUser)return alert('Session AVN expirée. Reconnectez-vous.');if(!confirm('Chaje kopi Cloud la sou aparèy sa a? Sa ap ranplase done lokal ki sou aparèy sa a. Fè yon backup anvan ou kontinye.'))return;try{const row=await avnCloudLoad();if(!row)return alert('Pa gen done AVN sou Cloud.');alert('✅ Kopi Cloud la chaje.');}catch(e){alert('❌ Chajman echwe: '+e.message);}}
+async function avnSharedCloudPoll(){if(!sessionUser||document.visibilityState==='hidden'||avnSharedSyncBusy)return;const active=document.activeElement;if(active&&['INPUT','TEXTAREA','SELECT'].includes(active.tagName))return;try{await avnSharedMergeNow();}catch(e){console.warn('AVN shared poll:',e);const st=document.getElementById('avnAuthStatus');if(st)st.textContent='⚠️ Senkronizasyon an kanpe pou pwoteje done yo: '+e.message;}}
+function avnStartSharedCloudPolling(){if(avnSharedSyncPollTimer)clearInterval(avnSharedSyncPollTimer);avnSharedSyncPollTimer=setInterval(avnSharedCloudPoll,20000);}
+function avnStopSharedCloudPolling(){if(avnSharedSyncPollTimer)clearInterval(avnSharedSyncPollTimer);avnSharedSyncPollTimer=null;}
+const _avnSharedPreviousLogin=login;
+login=async function(){const result=await _avnSharedPreviousLogin.apply(this,arguments);let tries=0;const start=async()=>{if(!sessionUser){if(++tries<30)setTimeout(start,500);return;}try{if(await avnEnsureSupabaseSession()){await avnCloudAutoLoad();avnStartSharedCloudPolling();}}catch(e){console.warn('AVN shared login sync:',e);}};setTimeout(start,500);return result;};
+const _avnSharedPreviousLogout=logout;
+logout=function(){avnStopSharedCloudPolling();return _avnSharedPreviousLogout.apply(this,arguments);};
+
 </script>
 </body></html>
