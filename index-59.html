@@ -3586,7 +3586,7 @@ async function avnStudentsCloudTest(){
 }
 
 async function avnSharedClassDiagnosticReadOnly(){
-  // Diagnostic sèlman: li snapshot pataje a; li pa ekri ni modifye okenn done.
+  // Diagnostic lecture seule: cherche les références dans students ET enrollments.
   const row=await avnSharedFetchRow();
   if(!row)return {available:false,reason:'Pa gen snapshot pataje nan avn_app_state.'};
   let payload=row.payload;
@@ -3599,19 +3599,39 @@ async function avnSharedClassDiagnosticReadOnly(){
   if(!payload||typeof payload!=='object'||Array.isArray(payload))return {available:false,reason:'Fòma snapshot pataje a pa rekonèt.'};
   const students=Array.isArray(payload.students)?payload.students:[];
   const classes=Array.isArray(payload.classes)?payload.classes:[];
+  const enrollments=Array.isArray(payload.enrollments)?payload.enrollments:[];
   const idSet=new Set(classes.map(c=>String(c?.id??'').trim()).filter(Boolean));
-  const nameSet=new Set(classes.flatMap(c=>[c?.name,c?.nom,c?.className,c?.label]).map(v=>String(v??'').trim().toLowerCase()).filter(Boolean));
-  const refKeys=['classe','classId','classeId','class_id','currentClassId','class','className','classeName','class_name','niveau','grade'];
-  let withReference=0,matched=0,unresolved=0,withoutReference=0;
+  const norm=v=>String(v??'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+  const nameSet=new Set(classes.flatMap(c=>[c?.name,c?.nom,c?.className,c?.class_name,c?.label]).map(norm).filter(Boolean));
+  const refKeys=['classe','classId','classeId','class_id','currentClassId','currentClass','class','className','classeName','class_name','niveau','grade'];
+  const valsOf=rec=>refKeys.flatMap(key=>{const v=rec?.[key];if(v===undefined||v===null||String(typeof v==='object'?'[object]':v).trim()==='')return[];return v&&typeof v==='object'?[v.id,v.classId,v.classeId,v.class_id,v.name,v.className,v.classeName]:[v];}).map(v=>String(v??'').trim()).filter(Boolean);
+  const hasMatch=vals=>vals.some(v=>idSet.has(v)||nameSet.has(norm(v)));
+  let studentDirectRef=0,studentDirectMatched=0,studentDirectUnresolved=0,studentWithoutDirect=0;
+  const studentIds=new Set();
   for(const st of students){
-    let refs=[];
-    for(const key of refKeys){const v=st?.[key];if(v!==undefined&&v!==null&&String(typeof v==='object'?'[object]':v).trim())refs.push(v);}
-    const vals=refs.flatMap(ref=>ref&&typeof ref==='object'?[ref.id,ref.classId,ref.classeId,ref.class_id,ref.name,ref.className,ref.classeName]:[ref]).map(v=>String(v??'').trim()).filter(Boolean);
-    if(!vals.length){withoutReference++;continue;}
-    withReference++;
-    if(vals.some(v=>idSet.has(v)||nameSet.has(v.toLowerCase())))matched++;else unresolved++;
+    if(st?.id!==undefined&&st?.id!==null)studentIds.add(String(st.id));
+    const vals=valsOf(st);
+    if(!vals.length){studentWithoutDirect++;continue;}
+    studentDirectRef++;
+    if(hasMatch(vals))studentDirectMatched++;else studentDirectUnresolved++;
   }
-  return {available:true,updatedAt:row.updated_at||null,students:students.length,classes:classes.length,withReference,matched,unresolved,withoutReference};
+  let activeEnrollments=0,enrollmentWithClassRef=0,enrollmentMatched=0,enrollmentUnresolved=0,enrollmentWithoutClass=0,enrollmentStudentMatched=0;
+  const enrolledStudentIdsWithClass=new Set();
+  for(const e of enrollments){
+    if(!e||String(e.status||'').toUpperCase()==='SORTI')continue;
+    activeEnrollments++;
+    const sid=String(e.student??e.studentId??e.eleveId??'').trim();
+    if(studentIds.has(sid))enrollmentStudentMatched++;
+    const vals=valsOf(e);
+    if(!vals.length){enrollmentWithoutClass++;continue;}
+    enrollmentWithClassRef++;
+    if(hasMatch(vals)){enrollmentMatched++;if(sid)enrolledStudentIdsWithClass.add(sid);}else enrollmentUnresolved++;
+  }
+  let studentsCoveredByEnrollment=0;
+  for(const st of students)if(st?.id!==undefined&&enrolledStudentIdsWithClass.has(String(st.id)))studentsCoveredByEnrollment++;
+  return {available:true,updatedAt:row.updated_at||null,students:students.length,classes:classes.length,
+    studentDirectRef,studentDirectMatched,studentDirectUnresolved,studentWithoutDirect,
+    activeEnrollments,enrollmentStudentMatched,enrollmentWithClassRef,enrollmentMatched,enrollmentUnresolved,enrollmentWithoutClass,studentsCoveredByEnrollment};
 }
 
 async function avnStudentsCloudAudit(){
@@ -3648,10 +3668,17 @@ async function avnStudentsCloudAudit(){
       '\n\nDIAGNOSTIC CLASSES — SNAPSHOT PARTAGÉ (lecture seule): '+
       (sharedClassDiag.available
         ?'Élèves: '+sharedClassDiag.students+' | Classes: '+sharedClassDiag.classes+
-         '\nÉlèves avec référence classe: '+sharedClassDiag.withReference+
-         ' | Référence trouvée: '+sharedClassDiag.matched+
-         ' | Référence non résolue: '+sharedClassDiag.unresolved+
-         ' | Sans référence: '+sharedClassDiag.withoutReference+
+         '\nRéférence directe élèves: '+sharedClassDiag.studentDirectRef+
+         ' | Directe trouvée: '+sharedClassDiag.studentDirectMatched+
+         ' | Directe non résolue: '+sharedClassDiag.studentDirectUnresolved+
+         ' | Sans référence directe: '+sharedClassDiag.studentWithoutDirect+
+         '\nInscriptions actives: '+sharedClassDiag.activeEnrollments+
+         ' | Liées à un élève: '+sharedClassDiag.enrollmentStudentMatched+
+         '\nInscriptions avec classe: '+sharedClassDiag.enrollmentWithClassRef+
+         ' | Classe trouvée: '+sharedClassDiag.enrollmentMatched+
+         ' | Classe non résolue: '+sharedClassDiag.enrollmentUnresolved+
+         ' | Sans classe: '+sharedClassDiag.enrollmentWithoutClass+
+         '\nÉlèves couverts par inscription: '+sharedClassDiag.studentsCoveredByEnrollment+
          (sharedClassDiag.updatedAt?'\nDernière mise à jour Cloud: '+sharedClassDiag.updatedAt:'')
         :'Indisponible: '+sharedClassDiag.reason);
     if(status)status.textContent=msg;
