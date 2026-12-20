@@ -807,7 +807,29 @@ async function avnRecoverMissingPeopleFromCloud(){
   }catch(e){console.error('AVN safe people recovery:',e);alert('Rekiperasyon pa fèt: '+e.message+'\nPa gen done ki modifye.');return false;}
   finally{btns.forEach(b=>{b.disabled=false;b.textContent='🛟 Rekipere elèv/pwofesè Cloud'});}
 }
-function students(){let q=(document.getElementById('studentSearch')?.value||'').toLowerCase();let arr=db.students.filter(s=>!s.archived).filter(s=>(s.nom+' '+s.prenom+' '+s.nisu+' '+(s.badgeCode||'')).toLowerCase().includes(q));document.getElementById('content-eleves').innerHTML=`<div class="panel"><div class="toolbar"><input id="studentSearch" placeholder="Rechercher nom, prénom, NISU ou badge" value="${esc(q)}" oninput="students()"><button class="primary" onclick="studentForm()">+ Nouvel élève</button><button class="secondary" onclick="selectStudentComplete()">📁 Dosye konplè elèv</button><button class="secondary avn-recover-people" onclick="avnRecoverMissingPeopleFromCloud()">🛟 Rekipere elèv/pwofesè Cloud</button></div><div id="studentFormBox"><div id="completeFileChooser"></div></div><div id="avnStudentCloudStatus" class="muted" style="margin:8px 0"></div><div class="tablewrap"><table><thead><tr><th>Photo</th><th>Nom</th><th>Prénom</th><th>NISU</th><th>Classe</th><th>Badge</th><th>Actions</th></tr></thead><tbody>${arr.length?arr.map(s=>`<tr><td>${s.photo?`<img src="${s.photo}" style="width:45px;height:45px;object-fit:cover;border-radius:50%">`:'—'}</td><td>${esc(s.nom)}</td><td>${esc(s.prenom)}</td><td>${esc(s.nisu)}</td><td>${esc((avnResolveClassForStudent(s,db.currentYear)?.name||avnResolveClassForStudent(s,db.currentYear)?.nom)||'')}</td><td>${esc(s.badgeCode||'')}</td><td class="actions">${avnCanManageStudentRecords()?`<button class="secondary" onclick="studentForm('${s.id}')">Modifier</button><button class="secondary" onclick="archiveStudent('${s.id}')">🗄️ Achiv</button><button class="danger" onclick="delStudent('${s.id}')">Supprimer</button>`:''}<button class="secondary" onclick="studentCompleteFile('${s.id}')">📁 Dosye konplè</button><button class="secondary" onclick="printBadge('${s.id}')">Badj</button></td></tr>`).join(''):`<tr><td colspan="7" class="muted">Aucun élève enregistré.</td></tr>`}</tbody></table></div></div>`}
+function avnExportStudentClassMap(){
+  if(!sessionUser||!avnCanCreateAcademicRecords()||!canAccessPage('eleves')){alert('Aksè refize: Sekretarya, Direksyon oswa Administratè ki gen aksè Elèv sèlman.');return false;}
+  try{
+    const rows=(db.students||[]).filter(st=>!st.archived).map(st=>{
+      const resolved=avnResolveClassForStudent(st,db.currentYear);
+      return {
+        studentId:String(st.id??''),
+        studentCode:String(st.nisu??st.student_code??st.code??''),
+        firstName:String(st.prenom??st.first_name??''),
+        lastName:String(st.nom??st.last_name??''),
+        classId:resolved?String(resolved.id??''):'',
+        className:resolved?String(resolved.name??resolved.nom??resolved.className??''):'',
+        rawClassRefs:{classe:st.classe??'',classId:st.classId??'',classeId:st.classeId??'',class_id:st.class_id??'',currentClassId:st.currentClassId??'',currentClass:st.currentClass??'',class:st.class??'',className:st.className??'',classeName:st.classeName??'',niveau:st.niveau??'',grade:st.grade??''}
+      };
+    });
+    const payload={format:'AVN_STUDENT_CLASS_MAP_V1',exportedAt:new Date().toISOString(),schoolId:AVN_SCHOOL_ID,currentYear:db.currentYear||'',studentCount:rows.length,classes:(db.classes||[]).map(c=>({id:String(c.id??''),name:String(c.name??c.nom??c.className??c.label??'')})),students:rows};
+    const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
+    const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='AVN_classes_eleves_'+new Date().toISOString().slice(0,10)+'.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
+    alert('Export terminé. '+rows.length+' fiches élèves ont été incluses. Ce fichier contient les identifiants et les associations de classe, pas les dossiers complets. Envoyez-le à l’administrateur pour vérification avant toute fusion.');
+    return true;
+  }catch(e){console.error('AVN class map export:',e);alert('Export impossible: '+e.message);return false;}
+}
+function students(){let q=(document.getElementById('studentSearch')?.value||'').toLowerCase();let arr=db.students.filter(s=>!s.archived).filter(s=>(s.nom+' '+s.prenom+' '+s.nisu+' '+(s.badgeCode||'')).toLowerCase().includes(q));document.getElementById('content-eleves').innerHTML=`<div class="panel"><div class="toolbar"><input id="studentSearch" placeholder="Rechercher nom, prénom, NISU ou badge" value="${esc(q)}" oninput="students()"><button class="primary" onclick="studentForm()">+ Nouvel élève</button><button class="secondary" onclick="selectStudentComplete()">📁 Dosye konplè elèv</button><button class="secondary avn-recover-people" onclick="avnRecoverMissingPeopleFromCloud()">🛟 Rekipere elèv/pwofesè Cloud</button>${avnCanCreateAcademicRecords()&&canAccessPage('eleves')?`<button class="secondary" onclick="avnExportStudentClassMap()">📤 Exporter klas elèv yo</button>`:``}${avnCanManageStudentRecords()?`<button class="secondary" onclick="avnAuditStudentClassesPublicTable()">🔎 Audit klas Cloud</button><button class="primary" onclick="document.getElementById('avnClassMapFile').click()">📥 Rekipere klas ki manke yo</button><input id="avnClassMapFile" type="file" accept="application/json,.json" style="display:none" onchange="avnImportStudentClassMap(event)">`:``}</div><div id="studentFormBox"><div id="completeFileChooser"></div></div><div id="avnStudentCloudStatus" class="muted" style="margin:8px 0"></div><div class="tablewrap"><table><thead><tr><th>Photo</th><th>Nom</th><th>Prénom</th><th>NISU</th><th>Classe</th><th>Badge</th><th>Actions</th></tr></thead><tbody>${arr.length?arr.map(s=>`<tr><td>${s.photo?`<img src="${s.photo}" style="width:45px;height:45px;object-fit:cover;border-radius:50%">`:'—'}</td><td>${esc(s.nom)}</td><td>${esc(s.prenom)}</td><td>${esc(s.nisu)}</td><td>${esc((avnResolveClassForStudent(s,db.currentYear)?.name||avnResolveClassForStudent(s,db.currentYear)?.nom)||'')}</td><td>${esc(s.badgeCode||'')}</td><td class="actions">${avnCanManageStudentRecords()?`<button class="secondary" onclick="studentForm('${s.id}')">Modifier</button><button class="secondary" onclick="archiveStudent('${s.id}')">🗄️ Achiv</button><button class="danger" onclick="delStudent('${s.id}')">Supprimer</button>`:''}<button class="secondary" onclick="studentCompleteFile('${s.id}')">📁 Dosye konplè</button><button class="secondary" onclick="printBadge('${s.id}')">Badj</button></td></tr>`).join(''):`<tr><td colspan="7" class="muted">Aucun élève enregistré.</td></tr>`}</tbody></table></div></div>`}
 function selectStudentComplete(){
  const box=document.getElementById('completeFileChooser'); if(!box)return;
  if(!db.students.length){box.innerHTML='<div class="notice">Pa gen elèv pou chwazi.</div>';return}
@@ -3276,6 +3298,8 @@ async function avnCloudAutoLoad(){
   }
   return 'offline';
 }
+let avnCloudRetryTimer=null;
+let avnCloudRetryAttempt=0;
 function avnCloudScheduleSave(){
   // Pa mande yon access_token deja nan memwa: sesyon an ka toujou nan localStorage.
   // Restore/refresh li anvan upload la pou autosave pa rate apre yon relouvri paj.
@@ -3288,14 +3312,19 @@ function avnCloudScheduleSave(){
     try{
       const ready=await avnEnsureSupabaseSession();
       if(!ready)throw new Error('Pa gen sesyon Supabase aktif. Done yo rete lokal; konekte ak Supabase pou senkronize yo.');
-      await avnCloudSave(true);updateSession();
+      await avnCloudSave(true);avnCloudRetryAttempt=0;clearTimeout(avnCloudRetryTimer);updateSession();
     }
     catch(e){
       console.warn('AVN cloud save:',e);
       const st=document.getElementById('avnAuthStatus');
-      if(st)st.textContent='⚠️ Done yo rete lokal; Cloud pa konfime: '+e.message;
+      if(st)st.textContent='⚠️ Done yo rete lokal; Cloud pa konfime. AVN ap eseye ankò otomatikman: '+e.message;
+      // Retry san efase done lokal; delè a ogmante jiska 60 segonn.
+      avnCloudPending=true;
+      const delay=Math.min(60000,2000*Math.pow(2,Math.min(avnCloudRetryAttempt++,5)));
+      clearTimeout(avnCloudRetryTimer);
+      avnCloudRetryTimer=setTimeout(()=>{if(sessionUser&&navigator.onLine)avnCloudScheduleSave();},delay);
     }
-    finally{avnCloudSaveBusy=false;if(avnCloudPending)avnCloudScheduleSave();}
+    finally{avnCloudSaveBusy=false;if(avnCloudPending&&!avnCloudRetryTimer)avnCloudScheduleSave();}
   },500);
 }
 async function avnCloudSyncUpload(){
@@ -3357,6 +3386,88 @@ async function avnCloudLogin(){
   }catch(e){console.error(e);if(st)st.textContent='❌ '+e.message;alert('❌ Connexion Cloud echwe\n\n'+e.message+'\n\nSa pa afekte koneksyon lokal admin / AVN2026.');return false;}
 }
 
+async function avnAuditStudentClassesPublicTable(){
+  if(!sessionUser||!avnCanManageStudentRecords()){alert('Aksè refize: Administratè sèlman.');return false;}
+  const status=document.getElementById('avnStudentCloudStatus');
+  try{
+    if(!(await avnEnsureSupabaseSession()))throw new Error('Sesyon Supabase la pa aktif.');
+    if(status)status.textContent='🔎 Ap verifye sèlman done klas nan public.students…';
+    const rows=await avnStudentsCloudList();
+    const localCodes=new Set((db.students||[]).map(s=>String(s.nisu??s.student_code??s.code??s.matricule??'').trim().toLowerCase()).filter(Boolean));
+    const localClassIds=new Set((db.classes||[]).map(c=>String(c.id??'').trim()).filter(Boolean));
+    const localClassNames=new Set((db.classes||[]).flatMap(c=>[c.name,c.nom,c.className,c.class_name,c.label]).map(v=>String(v??'').trim().toLowerCase()).filter(Boolean));
+    const hasRef=r=>['class_id','classe','classId','classeId','currentClassId','class_name','className','classeName','niveau','grade'].some(k=>r?.[k]!==undefined&&r?.[k]!==null&&String(r[k]).trim()!=='');
+    const withClass=rows.filter(hasRef);
+    const matched=withClass.filter(r=>{
+      const refs=['class_id','classe','classId','classeId','currentClassId','class_name','className','classeName','niveau','grade'].map(k=>r?.[k]).filter(v=>v!==undefined&&v!==null&&String(v).trim()!=='').map(v=>String(v).trim());
+      return refs.some(v=>localClassIds.has(v)||localClassNames.has(v.toLowerCase()));
+    });
+    const unmatched=withClass.filter(r=>!matched.includes(r));
+    const codesMatched=rows.filter(r=>localCodes.has(String(r.student_code??r.code??'').trim().toLowerCase())).length;
+    const distinctIds=new Set(withClass.map(r=>String(r.class_id??r.classe??r.classId??r.classeId??'').trim()).filter(Boolean));
+    const report=[
+      'AUDIT LEKTI SÈLMAN — public.students',
+      'Dosye Cloud li: '+rows.length,
+      'Dosye ki koresponn ak elèv lokal pa NISU: '+codesMatched,
+      'Dosye ki gen yon referans klas: '+withClass.length,
+      'Referans klas ki matche ak klas lokal: '+matched.length,
+      'Referans klas ki poko ka idantifye: '+unmatched.length,
+      'ID klas diferan jwenn: '+distinctIds.size,
+      '',
+      'Okenn done pa modifye ni voye nan Cloud.'
+    ].join('\n');
+    if(status)status.textContent='Audit fini: '+withClass.length+' dosye Cloud gen referans klas; '+matched.length+' matche ak klas lokal.';
+    alert(report);
+    return {rows:rows.length,codesMatched,withClass:withClass.length,matched:matched.length,unmatched:unmatched.length,distinctClassIds:distinctIds.size};
+  }catch(e){if(status)status.textContent='⚠️ Audit klas pa fini: '+e.message;alert('Audit klas Cloud echwe: '+e.message+'\nOkenn done pa modifye.');return false;}
+}
+
+async function avnImportStudentClassMap(event){
+  const input=event?.target;const file=input?.files?.[0];if(!file)return;
+  if(!avnCanManageStudentRecords()){alert('Aksè refize: se Administratè ki kapab enpòte klas yo.');if(input)input.value='';return;}
+  try{
+    const data=JSON.parse(await file.text());
+    if(data?.format!=='AVN_STUDENT_CLASS_MAP_V1'||!Array.isArray(data.students)||!Array.isArray(data.classes))throw new Error('Fichye a pa yon ekspòtasyon klas AVN ki valab.');
+    if(String(data.schoolId||'')!==String(AVN_SCHOOL_ID))throw new Error('Fichye a pa soti nan menm lekòl AVN an.');
+    const norm=v=>String(v??'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ');
+    const className=c=>String(c?.name??c?.nom??c?.className??c?.class_name??c?.label??'').trim();
+    const byName=new Map();
+    (db.classes||[]).forEach(c=>{const n=norm(className(c));if(n){const a=byName.get(n)||[];a.push(c);byName.set(n,a);}});
+    const fileClasses=new Map();
+    data.classes.forEach(c=>{const n=norm(className(c));if(n){const a=fileClasses.get(n)||[];a.push(c);fileClasses.set(n,a);}});
+    const localByCode=new Map();
+    (db.students||[]).forEach(st=>{const code=String(st.nisu??st.student_code??st.code??st.matricule??'').trim().toLowerCase();if(code&&!localByCode.has(code))localByCode.set(code,st);});
+    const backupKey=KEY+'_before_classmap_'+Date.now();
+    localStorage.setItem(backupKey,JSON.stringify(db));
+    let restored=0,already=0,conflicts=0,notFound=0,noClass=0,classesAdded=0;
+    const classCache=new Map();
+    const getLocalClass=name=>{
+      const key=norm(name);if(!key)return null;if(classCache.has(key))return classCache.get(key);
+      const matches=byName.get(key)||[];if(matches.length===1){classCache.set(key,matches[0]);return matches[0];}if(matches.length>1)return null;
+      const sourceMatches=fileClasses.get(key)||[];if(sourceMatches.length!==1)return null;
+      const source=sourceMatches[0],copy=avnSharedClone(source);let id=String(source.id??'').trim();
+      if(!id||(db.classes||[]).some(c=>String(c.id)===id)){const base='class-import-'+key.replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,36);id=base||'class-import';let n=1;while((db.classes||[]).some(c=>String(c.id)===id))id=base+'-'+(++n);}
+      copy.id=id;db.classes.push(copy);const arr=byName.get(key)||[];arr.push(copy);byName.set(key,arr);classCache.set(key,copy);classesAdded++;return copy;
+    };
+    for(const row of data.students){
+      const code=String(row?.studentCode??'').trim().toLowerCase();if(!code){notFound++;continue;}
+      const student=localByCode.get(code);if(!student){notFound++;continue;}
+      const name=String(row?.className??'').trim();if(!name){noClass++;continue;}
+      const cls=getLocalClass(name);if(!cls){conflicts++;continue;}
+      const current=avnResolveClassForStudent(student,db.currentYear);
+      if(current){if(String(current.id)===String(cls.id))already++;else conflicts++;continue;}
+      student.classe=String(cls.id);
+      if(Object.prototype.hasOwnProperty.call(student,'classId'))student.classId=String(cls.id);
+      if(Object.prototype.hasOwnProperty.call(student,'classeId'))student.classeId=String(cls.id);
+      restored++;
+    }
+    if(restored||classesAdded){localStorage.setItem(KEY,JSON.stringify(db));renderAll();if(typeof save==='function')save();}
+    alert('Rekiperasyon klas fini.\nKlas retabli: '+restored+'\nKlas ki te deja kòrèk: '+already+'\nKonfli ki pa ranplase: '+conflicts+'\nElèv/NISU ki pa jwenn: '+notFound+'\nDosye san klas nan ekspòtasyon: '+noClass+'\nNouvo klas ajoute: '+classesAdded+'\n\nYon kopi sekirite lokal te konsève anvan enpòtasyon an.');
+    return {restored,already,conflicts,notFound,noClass,classesAdded,backupKey};
+  }catch(e){console.error('AVN import student class map:',e);alert('Enpòtasyon klas pa fèt: '+e.message+'\nDone aktyèl yo rete konsève.');return false;}
+  finally{if(input)input.value='';}
+}
+
 /* === AVN ETAP 14 — STUDENTS TEST v3 (RLS + SAFE UPSERT + DEDUPE) === */
 const AVN_STUDENTS_TABLE='students';
 function avnStudentCode(s){return String(s?.nisu||s?.student_code||s?.id||'').trim();}
@@ -3369,7 +3480,7 @@ function avnStudentToCloud(s){
   // IMPORTANT: ne jamais envoyer l'id local dans la colonne UUID id de Supabase.
   // class_id est UUID dans public.students: on l'envoie seulement s'il est réellement UUID.
   const classId=avnIsUuid(s?.class_id)?s.class_id:(avnIsUuid(s?.classe)?s.classe:null);
-  return {
+  const payload={
     school_id:AVN_SCHOOL_ID,
     student_code:code,
     first_name:s.prenom||'',
@@ -3389,11 +3500,14 @@ function avnStudentToCloud(s){
     emergency_name:s.contactUrgence||'',
     emergency_phone:s.telephoneUrgence||'',
     cin_ninu:s.cin||s.ninu||'',
-    class_id:classId,
     date_inscription:s.dateInscription||null,
     badge_code:s.badgeCode||'',
     admin_note:s.adminNote||''
   };
+  // IMPORTANT: si l'ID local (ex. c0/c1) n'est pas un UUID, omettre class_id.
+  // Envoyer class_id:null écraserait une association UUID déjà présente dans le Cloud.
+  if(classId) payload.class_id=classId;
+  return payload;
 }
 async function avnStudentsCloudList(){
   if(!(await avnEnsureSupabaseSession()))throw new Error('Supabase Auth non connecté ou session expirée.');
@@ -4425,7 +4539,36 @@ function avnStopSharedCloudPolling(){if(avnSharedSyncPollTimer)clearInterval(avn
 const _avnSharedPreviousLogin=login;
 login=async function(){const result=await _avnSharedPreviousLogin.apply(this,arguments);let tries=0;const start=async()=>{if(!sessionUser){if(++tries<30)setTimeout(start,500);return;}try{if(await avnEnsureSupabaseSession()){await avnCloudAutoLoad();const classResult=await avnRecoverStudentClassesFromCloud();if(classResult?.added||classResult?.repaired)console.log('AVN login class recovery:',classResult);avnStartSharedCloudPolling();}}catch(e){console.warn('AVN shared login/class recovery:',e);}};setTimeout(start,500);return result;};
 const _avnSharedPreviousLogout=logout;
-logout=function(){avnStopSharedCloudPolling();return _avnSharedPreviousLogout.apply(this,arguments);};
+logout=function(){avnStopSharedCloudPolling();clearTimeout(avnCloudRetryTimer);clearTimeout(avnSharedResumeTimer);return _avnSharedPreviousLogout.apply(this,arguments);};
 
+// AVN AUTO-SYNC LIFECYCLE: reprann sync otomatik lè rezo/aplikasyon an retounen.
+// Sa konplete autosave ki deja fèt apre save(); li pa fè okenn ranplasman manyèl.
+let avnSharedResumeTimer=null;
+function avnSharedSyncOnResume(reason){
+  if(!sessionUser||!navigator.onLine||document.visibilityState==='hidden')return;
+  clearTimeout(avnSharedResumeTimer);
+  avnSharedResumeTimer=setTimeout(async()=>{
+    if(!sessionUser||!navigator.onLine||document.visibilityState==='hidden')return;
+    const active=document.activeElement;
+    // Pa fè render/merge pandan yon moun ap tape nan yon fòm.
+    if(active&&['INPUT','TEXTAREA','SELECT'].includes(active.tagName))return;
+    try{
+      if(!(await avnEnsureSupabaseSession()))throw new Error('Sesyon Supabase la poko pare.');
+      // Repran nenpòt upload ki te rate, epi rekonsilye chanjman lòt aparèy yo.
+      avnCloudScheduleSave();
+      await avnSharedCloudPoll();
+    }catch(e){
+      console.warn('AVN auto-sync resume ('+reason+'):',e);
+      const st=document.getElementById('avnAuthStatus');
+      if(st)st.textContent='⚠️ Done lokal yo konsève; senkronizasyon ap rekòmanse lè koneksyon an pare.';
+    }
+  },1200);
+}
+window.addEventListener('online',()=>avnSharedSyncOnResume('online'));
+window.addEventListener('focus',()=>avnSharedSyncOnResume('focus'));
+window.addEventListener('pageshow',()=>avnSharedSyncOnResume('pageshow'));
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='visible')avnSharedSyncOnResume('visible');
+});
 </script>
 </body></html>
