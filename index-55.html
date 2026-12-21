@@ -325,7 +325,7 @@ main#app{grid-column:2!important;grid-row:3!important;width:100%!important;max-w
   </div>
 </div>
 
-<div id="loginOverlay" class="login-overlay"><div class="login-box"><div class="login-brand"><strong>AVN</strong><span>ACADEMIE VISION NOUVELLE • AVN-SYSTEME-2026 • PRÉPARATION V74</span></div><div class="field"><label>Identifiant</label><input id="loginUser" autocomplete="username" placeholder="Votre identifiant"></div><div class="field"><label>Mot de passe</label><input id="loginPass" type="password" autocomplete="current-password" placeholder="Mot de passe"></div><div id="loginError" class="login-error">Identifiant ou mot de passe incorrect.</div><button type="button" class="primary" style="width:100%;margin-top:10px" onclick="login()">Se connecter</button><div style="margin:18px 0;border-top:1px solid #e5e7eb"></div><div class="muted small" style="margin-bottom:8px;text-align:center">☁️ Supabase Cloud separe de login AVN lokal. Connexion locale AVN distincte de la connexion Supabase Cloud.</div><div class="field"><label>Email Supabase (pour Cloud)</label><input id="avnAuthEmail" type="email" autocomplete="email" placeholder="votre email"></div><div class="field"><label>Mot de passe Supabase</label><input id="avnAuthPass" type="password" autocomplete="current-password" placeholder="Mot de passe Supabase"></div><button class="secondary" style="width:100%;margin-top:8px" onclick="avnCloudLogin()">☁️ Connexion Cloud</button><button type="button" class="secondary" style="width:100%;margin-top:8px" onclick="avnRequestCloudPasswordReset()">🔑 Oublié mot de passe Cloud</button>
+<div id="loginOverlay" class="login-overlay"><div class="login-box"><div class="login-brand"><strong>AVN</strong><span>ACADEMIE VISION NOUVELLE • AVN-SYSTEME-2026 • PRÉPARATION V61</span></div><div class="field"><label>Identifiant</label><input id="loginUser" autocomplete="username" placeholder="Votre identifiant"></div><div class="field"><label>Mot de passe</label><input id="loginPass" type="password" autocomplete="current-password" placeholder="Mot de passe"></div><div id="loginError" class="login-error">Identifiant ou mot de passe incorrect.</div><button type="button" class="primary" style="width:100%;margin-top:10px" onclick="login()">Se connecter</button><div style="margin:18px 0;border-top:1px solid #e5e7eb"></div><div class="muted small" style="margin-bottom:8px;text-align:center">☁️ Supabase Cloud separe de login AVN lokal. Connexion locale AVN distincte de la connexion Supabase Cloud.</div><div class="field"><label>Email Supabase (pour Cloud)</label><input id="avnAuthEmail" type="email" autocomplete="email" placeholder="votre email"></div><div class="field"><label>Mot de passe Supabase</label><input id="avnAuthPass" type="password" autocomplete="current-password" placeholder="Mot de passe Supabase"></div><button class="secondary" style="width:100%;margin-top:8px" onclick="avnCloudLogin()">☁️ Connexion Cloud</button><button type="button" class="secondary" style="width:100%;margin-top:8px" onclick="avnRequestCloudPasswordReset()">🔑 Oublié mot de passe Cloud</button>
 <div id="avnAuthStatus" class="muted small" style="margin-top:8px;text-align:center"></div><p class="muted" style="text-align:center;margin-bottom:0">Utilisez les identifiants fournis par l’administration.</p></div></div>
 <script>
 /* AVN audit protection: visible diagnostics only; never bypass authentication. */
@@ -519,7 +519,7 @@ function avnStartSession(user){
 }
 async function login(){
   const uName=String(val('loginUser')||'').trim();
-  const pass=String(val('loginPass')||'').trim();
+  const pass=String(val('loginPass')||'');
   const err=document.getElementById('loginError');
   if(err)err.style.display='none';
 
@@ -3343,17 +3343,21 @@ const _avnOriginalSave=save;
 save=function(){const ok=_avnOriginalSave.apply(this,arguments);if(ok!==false)avnCloudScheduleSave();return ok;};
 const _avnOriginalLogin=login;
 login=async function(){
-  const before=localStorage.getItem(KEY);
-  _avnOriginalLogin.apply(this,arguments);
-  if(sessionUser){
-    setTimeout(async()=>{
+  // Tann login lokal/API a fini anvan nou teste sesyon an ak lanse sync.
+  // Ansyen wrapper la pa t await login API a; sa te ka fè kont pèsonèl yo
+  // konekte apre wrapper la te deja sote etap Cloud yo.
+  const result=await _avnOriginalLogin.apply(this,arguments);
+  if(result===false||!sessionUser)return false;
+  setTimeout(async()=>{
+    try{
       const meta=getSyncMeta();
       const cloudSessionReady=await avnEnsureSupabaseSession();
       if(cloudSessionReady&&!meta.lastSync){await avnCloudAutoLoad();}
       else if(cloudSessionReady){try{await avnCloudTest()}catch(e){console.warn('AVN cloud test:',e)}}
       updateSession();
-    },350);
-  }
+    }catch(e){console.warn('AVN post-login cloud check:',e)}
+  },350);
+  return result;
 };
 const _avnOriginalLogout=logout;
 logout=function(){clearTimeout(avnCloudSaveTimer);avnSupabaseSignOut();return _avnOriginalLogout.apply(this,arguments)};
@@ -3377,10 +3381,29 @@ async function avnCloudLogin(){
     await avnSupabaseSignIn(email,pass);
     const rows=await (async()=>{const u=avnSupabaseSession.user?.id;if(!u)throw new Error('Auth user ID manke.');const url=avnSupabaseEndpoint('school_members')+'?select=school_id,user_id,role,active&school_id=eq.'+encodeURIComponent(AVN_SCHOOL_ID)+'&user_id=eq.'+encodeURIComponent(u)+'&active=eq.true';const r=await fetch(url,{headers:avnAuthHeaders()});if(!r.ok)throw new Error('school_members '+r.status+': '+await r.text());return await r.json();})();
     if(!rows.length){await avnSupabaseSignOut();throw new Error('Itilizatè a pa gen membership aktif pou lekòl AVN sa a.');}
-    const role=rows[0].role||'Administrateur';
-    const local=db.users?.find(u=>u.active!==false && u.role===role) || db.users?.find(u=>u.active!==false && u.role==='Administrateur');
-    if(!sessionUser){sessionUser=local||{id:'supabase_'+avnSupabaseSession.user.id,username:email,name:email,role};sessionStorage.setItem('AVN_SESSION','1');nav();shell();renderAll();updateSession();}
-    if(st)st.textContent='✅ Cloud konekte — '+role;
+    const role=rows[0].role||'';
+    if(!role)throw new Error('Wòl kont Cloud la pa defini.');
+    const authUser=avnSupabaseSession.user||{};
+    const meta=authUser.user_metadata||{};
+    const cloudUsername=String(meta.avn_username||meta.username||(email.split('@')[0]||'')).trim().toLowerCase();
+    // Pa janm mare yon kont Cloud ak premye kont lokal ki gen menm wòl la.
+    // Se ID Cloud deja mare a oswa non itilizatè egzak la sèlman ki akseptab.
+    let local=db.users?.find(u=>u.active!==false&&String(u.cloudId||'')===String(authUser.id));
+    if(!local)local=db.users?.find(u=>u.active!==false&&String(u.username||'').trim().toLowerCase()===cloudUsername);
+    if(sessionUser && avnNormalizeRole(sessionUser.role)!==avnNormalizeRole(role)){
+      await avnSupabaseSignOut();
+      throw new Error('Wòl kont AVN lan pa koresponn ak wòl kont Cloud la. Pa gen kont ki te melanje.');
+    }
+    if(local && avnNormalizeRole(local.role)!==avnNormalizeRole(role)){
+      await avnSupabaseSignOut();
+      throw new Error('Kont lokal la ak kont Cloud la gen wòl diferan. Yo pa t mare ansanm.');
+    }
+    if(local){local.cloudId=authUser.id;local.authProvider='supabase';}
+    if(!sessionUser){
+      sessionUser=local||{id:'supabase_'+authUser.id,cloudId:authUser.id,username:cloudUsername||email,name:meta.full_name||meta.name||email,role,active:true,permissions:avnDefaultPermissions(role),authProvider:'supabase'};
+      sessionStorage.setItem('AVN_SESSION','1');nav();shell();renderAll();updateSession();
+    }
+    if(st)st.textContent='✅ Cloud konekte — '+role+' · idantite verifye';
     alert('✅ Supabase Auth konekte. Ou ka teste public.students kounye a.');
     return true;
   }catch(e){console.error(e);if(st)st.textContent='❌ '+e.message;alert('❌ Connexion Cloud echwe\n\n'+e.message+'\n\nSa pa afekte koneksyon lokal admin / AVN2026.');return false;}
