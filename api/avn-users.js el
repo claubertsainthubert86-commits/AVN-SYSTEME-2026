@@ -55,7 +55,11 @@ module.exports=async function handler(req,res){
       let accountEmail='';
       try{
         const authUsers=await listAuthUsers(e);
-        const match=authUsers.find(u=>String(u?.user_metadata?.avn_username||u?.app_metadata?.avn_username||String(u?.email||'').split('@')[0]).trim().toLowerCase()===username);
+        // Le compte administrateur historique utilise son adresse Yahoo dans Supabase,
+        // tandis que l'identifiant saisi dans AVN reste simplement « admin ».
+        const match=username==='admin'
+          ? authUsers.find(u=>String(u?.email||'').trim().toLowerCase()==='visionacademie@yahoo.com')
+          : authUsers.find(u=>String(u?.user_metadata?.avn_username||u?.app_metadata?.avn_username||String(u?.email||'').split('@')[0]).trim().toLowerCase()===username);
         accountEmail=String(match?.email||'').trim();
       }catch(err){console.error('AVN account lookup:',err.message);return json(res,503,{error:'Service de connexion temporairement indisponible.'});}
       if(!accountEmail){loginFailed(clientKey);return json(res,401,{error:'Identifiant ou mot de passe incorrect.'});}
