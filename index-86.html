@@ -530,22 +530,32 @@ async function login(){
   }
   if(!Array.isArray(db.users))db.users=[];
 
-  // V63: pour le compte principal admin, essayer d'abord Supabase Auth.
-  // Cela évite qu'un ancien mot de passe local bloque la connexion Cloud
-  // et permet à l'administrateur d'obtenir une session partagée entre appareils.
+  // V126 AUTH STABILITY: yon sèl tantativ API pou admin, ak yon retry sèlman
+  // pou pwoblèm rezo/5xx. Kenbe erè Cloud la pou pa prezante l kòm move modpas
+  // si se sèvè a ki pa reponn. Koneksyon lokal la rete fallback la.
+  let adminCloudError=null;
   if(uName.toLowerCase()==='admin' && location.protocol!=='file:'){
-    try{
-      const remote=await avnUsersApiCall('login',{username:uName,password:pass});
-      if(remote?.ok&&remote?.session?.access_token&&remote?.member&&avnNormalizeRole(remote.member.role)==='administrateur'){
-        avnSupabaseSession=avnNormalizeSupabaseSession(remote.session);
-        avnSaveSupabaseSession();
-        const cloudAdmin={id:remote.member.id,username:remote.member.username||uName,name:remote.member.name||'Administrateur AVN',role:'Administrateur',active:true,permissions:avnDefaultPermissions('Administrateur'),teacherId:'',authProvider:'supabase'};
-        avnStartSession(cloudAdmin);
-        return true;
+    for(let attempt=0;attempt<2;attempt++){
+      try{
+        const remote=await avnUsersApiCall('login',{username:uName,password:pass});
+        if(remote?.ok&&remote?.session?.access_token&&remote?.member&&avnNormalizeRole(remote.member.role)==='administrateur'){
+          avnSupabaseSession=avnNormalizeSupabaseSession(remote.session);
+          avnSaveSupabaseSession();
+          const cloudAdmin={id:remote.member.id,username:remote.member.username||uName,name:remote.member.name||'Administrateur AVN',role:'Administrateur',active:true,permissions:avnDefaultPermissions('Administrateur'),teacherId:'',authProvider:'supabase'};
+          avnStartSession(cloudAdmin);
+          return true;
+        }
+        adminCloudError=new Error(remote?.error||remote?.message||'Le serveur AVN n’a pas confirmé la connexion Cloud.');
+        break; // Yon repons HTTP valab men login refize pa dwe repete.
+      }catch(e){
+        adminCloudError=e;
+        const m=String(e?.message||e);
+        const retryable=/failed to fetch|networkerror|load failed|fetch failed|HTTP 5[0-9]{2}/i.test(m);
+        if(!retryable||attempt===1)break;
+        await new Promise(resolve=>setTimeout(resolve,700));
       }
-    }catch(adminCloudError){
-      console.warn('AVN admin Cloud login; tentative locale conservée:',adminCloudError?.message||adminCloudError);
     }
+    if(adminCloudError)console.warn('AVN admin Cloud login; fallback local vérifié:',adminCloudError.message||adminCloudError);
   }
 
   let u=db.users.find(x =>
@@ -564,10 +574,22 @@ async function login(){
       if(err){err.textContent='Pour connecter un compte du personnel, ouvrez AVN depuis son adresse Vercel. Le fichier HTML ouvert directement ne peut pas joindre l’API Cloud.';err.style.display='block';}
       return false;
     }
-    // Comptes du personnel hébergés : identifiant + mot de passe, sans email personnel.
+    // Comptes hébergés : un seul appel API par tentative. Pour admin,
+    // l'appel a déjà été fait plus haut; ne pas le doubler (risque de course/rate limit).
+    if(uName.toLowerCase()==='admin' && adminCloudError){
+      const apiMessage=String(adminCloudError?.message||adminCloudError);
+      const connectionFailure=/failed to fetch|networkerror|load failed|fetch failed|HTTP 5[0-9]{2}/i.test(apiMessage);
+      if(err){
+        err.textContent=connectionFailure
+          ? 'Le serveur de connexion AVN répond de façon instable. Vérifiez Internet et réessayez. Si le mot de passe local est valide, la connexion locale reste disponible; sinon, il faut réparer le service Cloud. Ce n’est pas une preuve que le mot de passe est incorrect.'
+          : (apiMessage||'Le serveur AVN a refusé la connexion. Vérifiez l’identifiant et le mot de passe.');
+        err.style.display='block';
+      }
+      return false;
+    }
     try{
       const remote=await avnUsersApiCall('login',{username:uName,password:pass});
-      if(!remote?.ok||!remote?.session?.access_token||!remote?.member)throw new Error('Réponse de connexion AVN incomplète.');
+      if(!remote?.ok||!remote?.session?.access_token||!remote?.member)throw new Error(remote?.error||remote?.message||'Réponse de connexion AVN incomplète.');
       avnSupabaseSession=avnNormalizeSupabaseSession(remote.session);
       avnSaveSupabaseSession();
       u={id:remote.member.id,username:remote.member.username,name:remote.member.name||remote.member.username,role:remote.member.role,active:true,permissions:avnDefaultPermissions(remote.member.role),teacherId:remote.member.teacherId||'',authProvider:'supabase'};
@@ -576,10 +598,10 @@ async function login(){
     }catch(apiError){
       console.warn('AVN staff login:',apiError);
       const apiMessage=String(apiError?.message||'');
-      const connectionFailure=/failed to fetch|networkerror|load failed|fetch failed/i.test(apiMessage);
+      const connectionFailure=/failed to fetch|networkerror|load failed|fetch failed|HTTP 5[0-9]{2}/i.test(apiMessage);
       if(err){
         err.textContent=connectionFailure
-          ? 'Connexion au serveur impossible. Vérifiez votre connexion Internet, puis rechargez la page AVN depuis son adresse Vercel. Si le problème persiste, le service de connexion Cloud doit être vérifié. Ce message ne signifie pas forcément que votre identifiant ou mot de passe est incorrect.'
+          ? 'Connexion au serveur impossible ou instable. Vérifiez Internet puis réessayez. Ce message ne signifie pas forcément que votre identifiant ou mot de passe est incorrect.'
           : (apiMessage||'Identifiant ou mot de passe incorrect.');
         err.style.display='block';
       }
@@ -4618,7 +4640,7 @@ async function avnSharedCloudPoll(){if(!sessionUser||document.visibilityState===
 function avnStartSharedCloudPolling(){if(avnSharedSyncPollTimer)clearInterval(avnSharedSyncPollTimer);avnSharedSyncPollTimer=setInterval(avnSharedCloudPoll,20000);}
 function avnStopSharedCloudPolling(){if(avnSharedSyncPollTimer)clearInterval(avnSharedSyncPollTimer);avnSharedSyncPollTimer=null;}
 const _avnSharedPreviousLogin=login;
-login=async function(){const result=await _avnSharedPreviousLogin.apply(this,arguments);let tries=0;const start=async()=>{if(!sessionUser){if(++tries<30)setTimeout(start,500);return;}try{if(await avnEnsureSupabaseSession()){await avnCloudAutoLoad();const classResult=await avnRecoverStudentClassesFromCloud();if(classResult?.added||classResult?.repaired)console.log('AVN login class recovery:',classResult);avnStartSharedCloudPolling();}}catch(e){console.warn('AVN shared login/class recovery:',e);}};setTimeout(start,500);return result;};
+login=async function(){const result=await _avnSharedPreviousLogin.apply(this,arguments);if(result===false||!sessionUser)return result;let tries=0;const start=async()=>{if(!sessionUser){if(++tries<30)setTimeout(start,500);return;}try{if(await avnEnsureSupabaseSession()){/* Yon sèl startup sync deja lanse pa wrapper prensipal la; isit la nou aktive polling sèlman. */avnStartSharedCloudPolling();}}catch(e){console.warn('AVN shared polling startup:',e);}};setTimeout(start,1100);return result;};
 const _avnSharedPreviousLogout=logout;
 logout=function(){avnStopSharedCloudPolling();clearTimeout(avnCloudRetryTimer);clearTimeout(avnSharedResumeTimer);return _avnSharedPreviousLogout.apply(this,arguments);};
 
@@ -4651,5 +4673,22 @@ window.addEventListener('pageshow',()=>avnSharedSyncOnResume('pageshow'));
 document.addEventListener('visibilitychange',()=>{
   if(document.visibilityState==='visible')avnSharedSyncOnResume('visible');
 });
+</script>
+
+<script id="avn-auth-final-guard-v126">
+/* V126: bloke doub klik sou bouton koneksyon an pandan verifikasyon an ap fèt. */
+(function(){
+  const previousLogin=login;
+  let pending=false;
+  login=async function(){
+    if(pending)return false;
+    pending=true;
+    const button=document.querySelector('#loginOverlay button[onclick=\"login()\"]');
+    const oldText=button?button.textContent:'';
+    if(button){button.disabled=true;button.textContent='⏳ Vérification…';}
+    try{return await previousLogin.apply(this,arguments);}
+    finally{pending=false;if(button){button.disabled=false;button.textContent=oldText||'Se connecter';}}
+  };
+})();
 </script>
 </body></html>
