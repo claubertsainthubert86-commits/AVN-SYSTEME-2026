@@ -519,7 +519,7 @@ function avnStartSession(user){
 }
 async function login(){
   const uName=String(val('loginUser')||'').trim();
-  const pass=String(val('loginPass')||'');
+  const pass=String(document.getElementById('loginPass')?.value ?? ''); // Conserver exactement le mot de passe, y compris les espaces saisis.
   const err=document.getElementById('loginError');
   if(err)err.style.display='none';
 
@@ -529,6 +529,24 @@ async function login(){
     db.users=Array.isArray(db.users)?db.users:[];
   }
   if(!Array.isArray(db.users))db.users=[];
+
+  // V63: pour le compte principal admin, essayer d'abord Supabase Auth.
+  // Cela évite qu'un ancien mot de passe local bloque la connexion Cloud
+  // et permet à l'administrateur d'obtenir une session partagée entre appareils.
+  if(uName.toLowerCase()==='admin' && location.protocol!=='file:'){
+    try{
+      const remote=await avnUsersApiCall('login',{username:uName,password:pass});
+      if(remote?.ok&&remote?.session?.access_token&&remote?.member&&avnNormalizeRole(remote.member.role)==='administrateur'){
+        avnSupabaseSession=avnNormalizeSupabaseSession(remote.session);
+        avnSaveSupabaseSession();
+        const cloudAdmin={id:remote.member.id,username:remote.member.username||uName,name:remote.member.name||'Administrateur AVN',role:'Administrateur',active:true,permissions:avnDefaultPermissions('Administrateur'),teacherId:'',authProvider:'supabase'};
+        avnStartSession(cloudAdmin);
+        return true;
+      }
+    }catch(adminCloudError){
+      console.warn('AVN admin Cloud login; tentative locale conservée:',adminCloudError?.message||adminCloudError);
+    }
+  }
 
   let u=db.users.find(x =>
     String(x?.username||'').trim().toLowerCase()===uName.toLowerCase() &&
@@ -985,14 +1003,24 @@ async function resetUserPassword(id){
   if(u.cloudId){try{await avnUsersApiCall('update',{id:u.cloudId,password:np});logAction('Réinitialisation mot de passe Cloud','Utilisateur: '+u.username);save();alert('Mot de passe Cloud réinitialisé.');}catch(e){alert('Réinitialisation impossible : '+e.message);}return;}
   u.password=np;u.mustChangePassword=true;logAction('Réinitialisation mot de passe','Utilisateur: '+u.username);save();alert('Mot de passe temporaire défini. L’utilisateur devra le changer à sa prochaine connexion.');
 }
-function changeMyPassword(){
+async function changeMyPassword(){
   if(!sessionUser)return;
   let old=prompt('Ancien mot de passe :','');if(old===null)return;
-  if(old!==sessionUser.password)return alert('Ancien mot de passe incorrect.');
+  const cloudBacked=!!(sessionUser.authProvider==='supabase'||avnSupabaseSession?.user?.id);
+  if(!cloudBacked && old!==sessionUser.password)return alert('Ancien mot de passe incorrect.');
   let np=prompt('Nouveau mot de passe :','');if(np===null)return;
   if(np.length<8)return alert('Le mot de passe doit contenir au moins 8 caractères.');
-  sessionUser.password=np;sessionUser.mustChangePassword=false;let u=db.users.find(x=>x.id===sessionUser.id);if(u){u.password=np;u.mustChangePassword=false;}
-  logAction('Changement de mot de passe','Utilisateur: '+sessionUser.username);save();updateSession();alert('Mot de passe modifié avec succès.');
+  if(cloudBacked){
+    try{
+      if(!(await avnEnsureSupabaseSession())||!avnSupabaseSession?.user?.id)throw new Error('Sesyon Supabase la pa aktif. Rekonekte anvan ou chanje modpas la.');
+      // Mete modpas pwòp itilizatè a ajou dirèkteman nan Supabase Auth.
+      // Sa mache pou Administratè ak lòt wòl san li pa mande privilèj API administratè.
+      const response=await fetch(AVN_SUPABASE_URL.replace(/\/$/,'')+'/auth/v1/user',{method:'PUT',headers:{'apikey':AVN_SUPABASE_PUBLISHABLE_KEY,'Authorization':'Bearer '+avnSupabaseSession.access_token,'Content-Type':'application/json'},body:JSON.stringify({password:np})});
+      if(!response.ok)throw new Error('Supabase Auth '+response.status+': '+(await response.text()).slice(0,240));
+    }catch(e){return alert('Modpas Cloud la pa chanje: '+(e.message||e));}
+  }
+  sessionUser.password=np;sessionUser.mustChangePassword=false;let u=db.users.find(x=>x.id===sessionUser.id||x.cloudId===sessionUser.id);if(u){u.password=np;u.mustChangePassword=false;}
+  logAction('Changement de mot de passe','Utilisateur: '+sessionUser.username);save();updateSession();alert('Mot de passe '+(cloudBacked?'Cloud ':'')+'modifié avec succès.');
 }
 function auditPage(){
   if(!canManageUsers())return alert('Accès réservé à l’Administrateur.');
@@ -3138,11 +3166,40 @@ function validateWhatsAppField(id){
   return !!n;
 }
 const _avnOldSaveStudent=saveStudent;
-saveStudent=function(id){
+saveStudent=async function(id){
   const raw=val('sWhatsApp');
-  if(raw && !validWhatsAppPhone(raw)){alert(avnPhoneMessage(raw));return;}
+  if(raw && !validWhatsAppPhone(raw)){alert(avnPhoneMessage(raw));return false;}
   if(document.getElementById('sWhatsApp')) document.getElementById('sWhatsApp').value=normalizeHaitiPhone(raw);
-  return _avnOldSaveStudent(id);
+  const previous=(db.students||[]).find(x=>String(x.id)===String(id));
+  const previousClass=String(previous?.classe||'');
+  const result=await _avnOldSaveStudent(id);
+  const saved=(db.students||[]).find(x=>String(x.id)===String(id||'')) || (db.students||[]).slice(-1)[0];
+  if(!saved)return result;
+  const currentClass=String(saved.classe||'');
+  if(previous && previousClass!==currentClass){
+    // Mete afektasyon aktyèl la ajou tou; pa manyen okenn enskripsyon istorik.
+    const year=String(db.currentYear||'');
+    let enrollmentChanged=false;
+    for(const enr of (db.enrollments||[])){
+      if(String(enr.student||enr.studentId||'')===String(saved.id) && (!enr.year||String(enr.year)===year) && !['SORTI','INACTIVE','INACTIF'].includes(String(enr.status||'').toUpperCase())){
+        if(String(enr.classId??enr.classeId??enr.classe??'')!==currentClass){enr.classId=currentClass;enr.classe=currentClass;enrollmentChanged=true;}
+      }
+    }
+    if(enrollmentChanged)save();
+    const status=document.getElementById('avnStudentCloudStatus');
+    if(status)status.textContent='⏳ Nouvo afektasyon klas la ap senkronize sou tout kont AVN…';
+    try{
+      if(navigator.onLine && await avnEnsureSupabaseSession()){
+        await avnCloudSave(true);
+        if(status)status.textContent='☁️ Nouvo klas elèv la konfime sou Cloud.';
+      }else if(status)status.textContent='⚠️ Nouvo klas la konsève lokalman; Cloud ap tann koneksyon.';
+    }catch(e){
+      console.warn('AVN class assignment shared sync:',e);
+      if(status)status.textContent='⚠️ Klas la konsève lokalman; Cloud ap re-eseye: '+(e.message||e);
+      try{avnCloudScheduleSave()}catch(_){}
+    }
+  }
+  return result;
 };
 const _avnOldSaveTeacher=saveTeacher;
 saveTeacher=function(id){
@@ -4303,6 +4360,7 @@ avnBulletinDownloadWord=function(){avnArchiveBulletinFromCurrent();return avnV11
 </script>
 
 <script>
+/* AVN V65 — shared multi-account sync + field-level class assignment propagation. */
 /* AVN shared multi-account sync — safe three-way merge. */
 const AVN_SHARED_SYNC_BASELINE_DB='AVN_SHARED_SYNC_BASELINE_V1';
 let avnSharedSyncPollTimer=null;
