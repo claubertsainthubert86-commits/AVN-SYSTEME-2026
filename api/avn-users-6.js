@@ -4,10 +4,12 @@
 const ALLOWED_ROLES = ['Administrateur','Direction','Secrétariat','Enseignant','Finance / Économat'];
 const LOGIN_DOMAIN = 'avn-systeme-2026-final.vercel.app';
 // Petit frein anti-bruteforce en mémoire (complément aux protections Supabase Auth).
-const loginAttempts = new Map();
-function loginBlocked(key){const now=Date.now();const a=loginAttempts.get(key)||{count:0,until:0};if(a.until>now)return true;if(a.until&&a.until<=now){a.count=0;a.until=0;}return false;}
-function loginFailed(key){const now=Date.now();const a=loginAttempts.get(key)||{count:0,until:0};a.count++;if(a.count>=6){a.until=now+15*60*1000;a.count=0;}loginAttempts.set(key,a);}
-function loginSucceeded(key){loginAttempts.delete(key);}
+const crypto = require('crypto');
+function rateKey(ip, username){return crypto.createHash('sha256').update(`${ip}|${username}`).digest('hex');}
+async function rateLimit(e,key,event){
+  const rows=await sb(e,'/rest/v1/rpc/avn_login_rate_limit',{method:'POST',admin:true,body:{p_key_hash:key,p_event:event}});
+  return rows&&typeof rows==='object'&&!Array.isArray(rows)?rows:(Array.isArray(rows)?rows[0]||{}:{});
+}
 const ALLOWED_PERMISSIONS = new Set(['dashboard','direction','recherche','archive','eleves','professeurs','classes','matieres','notes','absences','pointage','finances','comptabilite','creances','paie','bulletin','badge','releve','notifications','anniversaires','documents','anglais','virtuel','annees','sauvegarde','utilisateurs']);
 const ORIGINS = new Set(['https://avn-systeme-2026-final.vercel.app']);
 const env = () => {
@@ -48,8 +50,10 @@ module.exports=async function handler(req,res){
     if(action==='login'){
       const username=String(body.username||'').trim().toLowerCase(),password=String(body.password||'');
       if(!/^[a-z0-9._-]{3,40}$/.test(username)||password.length<1)return json(res,400,{error:'Identifiant ou mot de passe invalide.'});
-      const clientKey=String(req.headers['x-forwarded-for']||'unknown').split(',')[0].trim()+'|'+username;
-      if(loginBlocked(clientKey))return json(res,429,{error:'Trop de tentatives. Attendez 15 minutes avant de réessayer.'});
+      const clientIp=String(req.headers['x-forwarded-for']||'unknown').split(',')[0].trim();
+      const clientKey=rateKey(clientIp,username);
+      let rate;try{rate=await rateLimit(e,clientKey,'check');}catch(rateErr){console.error('AVN persistent rate limit:',rateErr.message);return json(res,503,{error:'Protection de connexion temporairement indisponible. Réessayez plus tard.'});}
+      if(rate.blocked===true)return json(res,429,{error:'Trop de tentatives. Attendez 15 minutes avant de réessayer.'});
       // Retrouve le vrai email du compte par identifiant AVN. Cela accepte aussi
       // les comptes déjà créés avec l'ancien domaine interne login.avn.invalid.
       let accountEmail='';
@@ -62,10 +66,10 @@ module.exports=async function handler(req,res){
           : authUsers.find(u=>String(u?.user_metadata?.avn_username||u?.app_metadata?.avn_username||String(u?.email||'').split('@')[0]).trim().toLowerCase()===username);
         accountEmail=String(match?.email||'').trim();
       }catch(err){console.error('AVN account lookup:',err.message);return json(res,503,{error:'Service de connexion temporairement indisponible.'});}
-      if(!accountEmail){loginFailed(clientKey);return json(res,401,{error:'Identifiant ou mot de passe incorrect.'});}
-      let session;try{session=await sb(e,'/auth/v1/token?grant_type=password',{method:'POST',body:{email:accountEmail,password}})}catch{loginFailed(clientKey);return json(res,401,{error:'Identifiant ou mot de passe incorrect.'});}
-      const uid=session?.user?.id;if(!uid){loginFailed(clientKey);return json(res,401,{error:'Connexion impossible.'});}
-      loginSucceeded(clientKey);
+      if(!accountEmail){await rateLimit(e,clientKey,'fail');return json(res,401,{error:'Identifiant ou mot de passe incorrect.'});}
+      let session;try{session=await sb(e,'/auth/v1/token?grant_type=password',{method:'POST',body:{email:accountEmail,password}})}catch{await rateLimit(e,clientKey,'fail');return json(res,401,{error:'Identifiant ou mot de passe incorrect.'});}
+      const uid=session?.user?.id;if(!uid){await rateLimit(e,clientKey,'fail');return json(res,401,{error:'Connexion impossible.'});}
+      await rateLimit(e,clientKey,'success');
       const members=await sb(e,`/rest/v1/school_members?school_id=eq.${encodeURIComponent(e.school)}&user_id=eq.${encodeURIComponent(uid)}&active=eq.true&select=role,active`,{admin:true});
       const profiles=await sb(e,`/rest/v1/avn_user_profiles?id=eq.${encodeURIComponent(uid)}&active=eq.true&select=full_name,role,active`,{admin:true});
       const m=members?.[0],p=profiles?.[0];if(!m||!p||m.role!==p.role||!ALLOWED_ROLES.includes(m.role)){try{await sb(e,'/auth/v1/logout',{method:'POST',token:session.access_token});}catch{}return json(res,403,{error:'Compte AVN inactif ou non autorisé.'});}
