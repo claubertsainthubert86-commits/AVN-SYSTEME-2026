@@ -465,28 +465,19 @@ let db=load();
 try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){console.warn('AVN classes initialization could not be persisted locally:',e);}
 function ensureAuthUsers(){
   db.users=Array.isArray(db.users)?db.users:[];
-  let a=db.users.find(u=>String(u?.username||'').trim().toLowerCase()==='admin');
-  // Keep the legacy initial admin login for installations that have no admin yet,
-  // but force a password change. Never assign one shared password to every user.
-  if(!a){
-    a={id:'uadmin',name:'Administrateur AVN',username:'admin',role:'Administrateur',password:'AVN2026',active:true,mustChangePassword:true};
-    db.users.unshift(a);
-  }else{
-    // Principal local administrator: preserve the existing credential and
-    // require a change when the known initial password is still in use.
+  const a=db.users.find(u=>String(u?.username||'').trim().toLowerCase()==='admin');
+  // Sécurité AVN: ne jamais créer ni rétablir un mot de passe administrateur
+  // partagé/connu dans le code source. Les identifiants déjà enregistrés sont
+  // conservés sans modification; un compte sans mot de passe reste bloqué.
+  if(a){
     a.id=a.id||'uadmin';
     a.name=a.name||'Administrateur AVN';
     a.role='Administrateur';
-    a.active=true;
-    if(a.password==='AVN2026')a.mustChangePassword=true;
-    // V123: si le compte Administrateur historique existe sans mot de passe,
-    // lui attribuer le mot de passe initial et imposer son changement au 1er accès.
-    // Cela permet la connexion locale sans dépendre de l'API Cloud.
-    if(!a.password){a.password='AVN2026';a.mustChangePassword=true;}
+    a.active=a.active!==false;
+    if(!a.password)a.mustChangePassword=true;
     if(a.mustChangePassword==null)a.mustChangePassword=false;
   }
-  // Accounts without a password remain blocked until the administrator sets one.
-  // This avoids silently giving teachers/staff the same publicly known password.
+  // Aucun mot de passe par défaut n'est attribué aux comptes locaux.
 } db.directionMeetings=Array.isArray(db.directionMeetings)?db.directionMeetings:[];
 ensureAuthUsers();
 let sessionUser=null;
@@ -3485,7 +3476,7 @@ async function avnCloudLogin(){
     if(st)st.textContent='✅ Cloud konekte — '+role+' · idantite verifye';
     alert('✅ Supabase Auth konekte. Ou ka teste public.students kounye a.');
     return true;
-  }catch(e){console.error(e);if(st)st.textContent='❌ '+e.message;alert('❌ Connexion Cloud echwe\n\n'+e.message+'\n\nSa pa afekte koneksyon lokal admin / AVN2026.');return false;}
+  }catch(e){console.error(e);if(st)st.textContent='❌ '+e.message;alert('❌ Connexion Cloud echwe\n\n'+e.message+'\n\nSa pa afekte koneksyon lokal administratè AVN.');return false;}
 }
 
 async function avnAuditStudentClassesPublicTable(){
