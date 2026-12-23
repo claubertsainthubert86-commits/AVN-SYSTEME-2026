@@ -1,0 +1,17 @@
+AVN-SYSTEME-2026 — pake sekirite
+
+ENPÒTAN: Pa deplwaye avan ou fin aplike SQL la nan Supabase.
+
+1) Supabase > SQL Editor > New query.
+2) Louvri fichye supabase/avn-login-rate-limit.sql, kopye tout SQL la, epi Run yon sèl fwa.
+3) Vercel > Project Settings > Environment Variables: verifye 4 varyab sa yo egziste pou Production (pa pataje valè yo):
+   SUPABASE_URL
+   SUPABASE_ANON_KEY
+   SUPABASE_SERVICE_ROLE_KEY
+   AVN_SCHOOL_ID
+   SERVICE_ROLE_KEY la dwe rete sèlman nan Vercel, pa janm nan index.html.
+4) Nan GitHub repo a, ranplase index.html epi ajoute/ranplase api/avn-users.js ak vercel.json nan rasin/chemen ki endike a.
+5) Commit sou branch main; Vercel ap fè deploy otomatikman.
+6) Apre deploy, fè yon sèl tès: konekte administratè a, verifye lis itilizatè yo, epi fè yon tantativ modpas ki pa bon sèlman si sa nesesè. Pa teste 6 move modpas sou kont reyèl la.
+
+SQL la kreye yon tab prive ki limite tantativ koneksyon an sou sèvè a; li pa chanje ni efase done lekòl yo.
