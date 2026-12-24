@@ -2273,7 +2273,7 @@ function avnBulletinOpenPrint(mode){if(!avnRequirePrintPermission('bulletin'))re
  .b-sign-separator{height:3px!important;margin:8px 8% 5px!important}.b-sign{gap:35px!important;margin:5px 25px 0!important;font-size:9px!important}.b-sign div{padding:5px 6px 0!important}.b-sign i{height:30px!important;margin:0 12px 4px!important;border-bottom-width:1px!important}.b-sign b{font-size:8px!important}
  .b-statistics,.b-bottom,.b-sign{break-inside:avoid!important;page-break-inside:avoid!important}
 } `;
-  w.document.open();w.document.write('<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bulletin AVN</title><style>'+css+'</style></head><body>'+body.innerHTML+'</body></html>');w.document.close();w.onload=()=>{setTimeout(()=>{w.focus();w.print();},500);};
+  w.document.open();const bulletinSnapshot=body.querySelector('.avn20-bulletin').outerHTML;w.document.write('<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bulletin AVN</title><style>'+css+'</style></head><body>'+bulletinSnapshot+'</body></html>');w.document.close();w.onload=()=>{setTimeout(()=>{w.focus();w.print();},500);};
 }
 
 function releve(){let opts=db.students.map(s=>`<option value="${s.id}">${esc(s.prenom+' '+s.nom)}</option>`).join('');document.getElementById('content-releve').innerHTML=`<div class="panel"><select id="rStudent">${opts}</select><button class="secondary" onclick="printReleve()">Imprimer relevé</button><div id="releveBody"></div></div>`;renderReleve()}
